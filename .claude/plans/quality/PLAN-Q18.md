@@ -1,6 +1,6 @@
 # Q18 — Claude Code always on the latest version: checked at every start, installed by itself, a button when one comes out while the app is open
 
-Status: DECIDED 2026-12-22 (the user's answers the same day, below).
+Status: LANDED 2026-12-22 (P1 server, P2 browser, P3 documents, in one commit; the real installer proven in a scratch HOME; the user's check in DEV still open); earlier: DECIDED 2026-12-22 (the user's answers the same day, below).
 
 Part Q18 of `.claude/plans/PLAN-QUALITY.md`. Conventions: `.claude/plans/README.md`.
 Builds on D6 (`.claude/plans/nocturne/PLAN-D6.md`), whose decision 18 it replaces in part.

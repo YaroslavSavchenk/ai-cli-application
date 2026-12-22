@@ -71,19 +71,22 @@ after(async () => {
   if (root !== undefined) await removeTempDir(root);
 });
 
+/** Q18: what every backend of the suite says about updates (tests/helpers/test-server.ts turns them off). */
+const UPDATES_OFF = '"update":{"state":"off","latest":null,"error":null}}';
+
 /** The raw `"claude":{…}` text of GET /api/runtime — the bytes the browser parses. */
 async function claudeBytes(server: TestServer): Promise<string> {
   const res = await rawRequest(server.port, { path: '/api/runtime', headers: { 'x-auth-token': server.token } });
   assert.equal(res.status, 200);
   const at = res.body.indexOf('"claude":');
   assert.notEqual(at, -1, res.body);
-  return res.body.slice(at, res.body.indexOf('}', at) + 1);
+  return res.body.slice(at, res.body.indexOf('}}', at) + 2);
 }
 
 test('boot does not wait for the probe: unknown first, then the version, byte-exact', async () => {
   assert.equal(
     await claudeBytes(slow),
-    '"claude":{"version":null,"compat":"unknown","min":"2.1.263","testedUpTo":"2.1.325"}',
+    '"claude":{"version":null,"compat":"unknown","min":"2.1.263","testedUpTo":"2.1.325",' + UPDATES_OFF,
     'the server is healthy and answering while `claude --version` is still sleeping',
   );
   await waitUntil(
@@ -93,17 +96,23 @@ test('boot does not wait for the probe: unknown first, then the version, byte-ex
   );
   assert.equal(
     await claudeBytes(slow),
-    '"claude":{"version":"2.1.325","compat":"ok","min":"2.1.263","testedUpTo":"2.1.325"}',
+    '"claude":{"version":"2.1.325","compat":"ok","min":"2.1.263","testedUpTo":"2.1.325",' + UPDATES_OFF,
   );
   const body = (await api(slow, 'GET', '/api/runtime')).body as RuntimeStatusResponse;
-  assert.deepEqual(body.claude, { version: '2.1.325', compat: 'ok', min: '2.1.263', testedUpTo: '2.1.325' });
+  assert.deepEqual(body.claude, {
+    version: '2.1.325',
+    compat: 'ok',
+    min: '2.1.263',
+    testedUpTo: '2.1.325',
+    update: { state: 'off', latest: null, error: null },
+  });
   await waitForLog(slow, '[claude] Claude Code 2.1.325 (ok; supported 2.1.263, tested up to 2.1.325) at ');
 });
 
 test('the dev override replaces the probe: newer, and the double is never asked', async () => {
   assert.equal(
     await claudeBytes(overridden),
-    '"claude":{"version":"2.1.400","compat":"newer","min":"2.1.263","testedUpTo":"2.1.325"}',
+    '"claude":{"version":"2.1.400","compat":"newer","min":"2.1.263","testedUpTo":"2.1.325",' + UPDATES_OFF,
   );
   await waitForLog(
     overridden,
@@ -119,7 +128,7 @@ test('no claude on the sessions’ PATH is missing, with no version', async () =
   );
   assert.equal(
     await claudeBytes(missing),
-    '"claude":{"version":null,"compat":"missing","min":"2.1.263","testedUpTo":"2.1.325"}',
+    '"claude":{"version":null,"compat":"missing","min":"2.1.263","testedUpTo":"2.1.325",' + UPDATES_OFF,
   );
   await waitForLog(missing, "[claude] Claude Code not found on the sessions' PATH");
 });

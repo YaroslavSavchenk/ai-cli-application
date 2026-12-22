@@ -62,13 +62,10 @@ import {
 } from './ui/newproject.ts';
 import { closeProjectEdit, isProjectEditOpen } from './ui/project-edit.ts';
 import { createGithubChip, initGithub } from './ui/github.ts';
-import {
-  applyRuntime,
-  closeRestartConfirm,
-  initUpdate,
-  isRestartConfirmOpen,
-} from './ui/update.ts';
+import { closeRestartConfirm, initUpdate, isRestartConfirmOpen } from './ui/update.ts';
+import { initRuntimePoll } from './ui/runtime-poll.ts';
 import { initClaudeNotice } from './ui/claude-notice.ts';
+import { waitingSessions } from './ui/session-start.ts';
 import { initPreviousExit } from './ui/previous-exit.ts';
 import { initOfflinePanel } from './ui/offline-panel.ts';
 import type { LayoutSnapshot } from './ui/resume-layout-model.ts';
@@ -89,13 +86,6 @@ import { el, button, setFocusFallback } from './ui/util.ts';
 import { gearIcon } from './ui/icons.ts';
 
 const POLL_MS = 3000;
-/**
- * How often `GET /api/runtime` is re-asked while the page is visible. It
- * carries the live "newer code is on disk" answer, which costs the backend a
- * handful of stats — a minute-scale fact on a 30 s clock, deliberately NOT
- * folded into the 3 s session poll.
- */
-const RUNTIME_POLL_MS = 30000;
 
 /**
  * `layout` is the stored arrangement as it was BEFORE `loadUi` pruned the
@@ -209,9 +199,9 @@ export function buildShell(root: HTMLDivElement, prefs: UiPrefs | undefined, lay
   const theme = initTheme(prefs);
   // Update notice BEFORE settings: the panel's BACKEND section calls into it,
   // and its pill lands in the topbar cluster right after the connection dot.
-  const upd = initUpdate(modalHost);
+  const upd = initUpdate(modalHost, waitingSessions);
   conn.after(upd.pill);
-  // The Claude Code notice (D6) joins the update toast's stack, under it.
+  // The Claude Code card (D6, Q18) joins the update toast's stack, under it.
   initClaudeNotice(upd.toasts, prefs, requestTerminalFocus);
   // The previous run's end (Q17): one GET at boot, and the resume — at once
   // after this window's predecessor pressed `Restart`, else on the notice's
@@ -742,27 +732,14 @@ function nextEditorSlot(v: st.ViewState, from: number): number {
   });
 
   // ---- runtime poll (uptime · version · update check) ----------------------
-  // Only while the page is visible: a backgrounded window has nobody to tell.
-  const runtimePoll = (): void => {
-    if (fatal || st.state.restarting) return;
-    if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
-    void api
-      .getRuntime()
-      .then((r) => {
-        st.setRuntime(r);
-        applyRuntime();
-      })
-      .catch((err: unknown) => {
-        logCaught('runtime poll', err);
-        // The session poll already owns the reachable/offline readout; a
-        // missed update check is simply asked again in 30 s.
-      });
-  };
-  window.setInterval(runtimePoll, RUNTIME_POLL_MS);
+  const askRuntime = initRuntimePoll({
+    blocked: () => fatal || st.state.restarting,
+    waiting: () => waitingSessions() > 0,
+  });
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible') {
       poll();
-      runtimePoll();
+      askRuntime();
       refocusTerminal();
     }
   });

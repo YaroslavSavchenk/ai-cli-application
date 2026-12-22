@@ -164,6 +164,18 @@ test('runChild: the timeout SIGKILLs the child and rejects with timedOut; a late
   assert.equal(calls.timedOut, 1);
 });
 
+test('runChild: a run with its own kill is ended by that at the timeout, and the child is not signalled besides', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const fake = fakeChild();
+  const { run } = hooks(fake);
+  const killed: ChildProcess[] = [];
+  const settled = runChild({ ...run, kill: (child) => void killed.push(child) });
+  t.mock.timers.tick(TIMEOUT_MS);
+  await assert.rejects(settled, /timed out/);
+  assert.deepEqual(killed, [fake.child]);
+  assert.deepEqual(fake.kills, []);
+});
+
 test('runCapture: a spawn that throws synchronously rejects with `could not be started`', async () => {
   // A NUL byte in an argument is refused by Node inside spawn(), synchronously.
   await assert.rejects(runCapture(process.execPath, ['nul\u0000byte']), (err: unknown) => {

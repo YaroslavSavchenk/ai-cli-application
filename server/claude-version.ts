@@ -83,7 +83,8 @@ export async function probeClaudeVersion(opts: ProbeClaudeVersionOptions): Promi
   }
   const compat = claudeCompat(parsed, true);
   opts.log(
-    compat === 'ok' ? 'info' : 'warn',
+    // `newer` is the normal state since Q18: the app installs the latest itself.
+    compat === 'older' ? 'warn' : 'info',
     `Claude Code ${parsed} (${compat}; supported ${CLAUDE_SUPPORTED.min}, tested up to ` +
       `${CLAUDE_SUPPORTED.testedUpTo}) at ${oneLine(binary)}`,
   );
@@ -92,7 +93,7 @@ export async function probeClaudeVersion(opts: ProbeClaudeVersionOptions): Promi
 
 /**
  * AI_SM_CLAUDE_VERSION_OVERRIDE — a DEVELOPMENT knob that replaces the probe's
- * answer, so the out-of-range notice can be seen without installing another
+ * answer, so the "too old" notice can be seen without installing another
  * Claude Code. Refused (a warn line, then ignored) in the installed app and
  * when it is not exactly `X.Y.Z`. Returns the version to use, or undefined.
  */
@@ -141,6 +142,7 @@ interface ClaudeVersionWatchOptions {
  * PATH (resolved path, real path, mtime) and, when that differs from what the
  * last probe saw, probes again — at most once per `reprobeMinMs`; a change
  * inside the window is probed when the window ends (one unref'd timer).
+ * `reprobe()` is the end of an install, `recheck()` a check for updates (Q18).
  */
 export class ClaudeVersionWatch {
   #answer: ClaudeVersionAnswer;
@@ -162,8 +164,11 @@ export class ClaudeVersionWatch {
         : { version: opts.override, compat: claudeCompat(opts.override, true) };
   }
 
-  /** The `claude` member of GET /api/runtime. */
-  status(): ClaudeStatus {
+  /**
+   * The version half of GET /api/runtime's `claude` member; its `update` half
+   * is server/claude-update.ts (server/index-claude.ts puts them together).
+   */
+  status(): Omit<ClaudeStatus, 'update'> {
     return { ...this.#answer, min: CLAUDE_SUPPORTED.min, testedUpTo: CLAUDE_SUPPORTED.testedUpTo };
   }
 
@@ -182,7 +187,11 @@ export class ClaudeVersionWatch {
   async binaryChanged(): Promise<void> {
     if (this.#opts.override !== undefined || this.#stopped || this.#seen === undefined) return;
     if (this.#inFlight !== null || this.#timer !== undefined) return;
-    if ((await this.#fingerprint()) === this.#seen) return;
+    const seen = this.#seen;
+    const found = await this.#fingerprint();
+    // All asked again after the await: an install's `reprobe` may have run
+    // meanwhile, and a timer armed now would probe the same binary once more.
+    if (this.#stopped || this.#inFlight !== null || this.#seen !== seen || found === seen) return;
     const wait = this.#lastProbeAt + (this.#opts.reprobeMinMs ?? CLAUDE_REPROBE_MIN_MS) - this.#now();
     if (wait <= 0) {
       this.#opts.log('info', 'the claude on PATH changed; probing its version again');
@@ -199,8 +208,38 @@ export class ClaudeVersionWatch {
     this.#timer.unref();
   }
 
+  /**
+   * Probe NOW, whatever the window says: an install just ended (Q18,
+   * server/claude-update.ts) and only this answer says whether it worked. It
+   * replaces a scheduled re-probe, and a probe already out is enough when it
+   * is looking at the binary that is there now — never two for one change.
+   */
+  async reprobe(): Promise<void> {
+    if (this.#opts.override !== undefined || this.#stopped) return;
+    this.#clearTimer();
+    if (this.#inFlight !== null) {
+      await this.#inFlight;
+      if ((await this.#fingerprint()) === this.#seen) return;
+    }
+    await this.#probe();
+  }
+
+  /**
+   * A check for updates is due (Q18). While the version is not known — the
+   * probe hung, failed or printed none — the same binary is asked again: its
+   * fingerprint will never change, so `binaryChanged` would leave it unknown
+   * for the rest of the run.
+   */
+  recheck(): Promise<void> {
+    return this.#answer.compat === 'unknown' ? this.reprobe() : this.binaryChanged();
+  }
+
   stop(): void {
     this.#stopped = true;
+    this.#clearTimer();
+  }
+
+  #clearTimer(): void {
     if (this.#timer !== undefined) clearTimeout(this.#timer);
     this.#timer = undefined;
   }

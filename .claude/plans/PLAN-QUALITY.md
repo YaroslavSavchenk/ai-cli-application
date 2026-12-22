@@ -28,7 +28,7 @@ Status: see the table below (updated 2026-12-22, Q18–Q21 added). Conventions: 
 | Q15 | Dependencies: the open bumps (vite, source-map-js, `@types/*`), `.github/dependabot.yml` for npm and the pinned GitHub Actions | landed | — | 2026-11-23 |
 | Q16 | Out of memory inside WSL: every session process is the kernel's first choice (`oom_score_adj` 500), the backend and the pty-host the last | landed | — | 2026-11-24 |
 | Q17 | When WSL goes down: a notice that says what happened, one button that starts everything again, the sessions resumed in their panes | landed | `.claude/plans/quality/PLAN-Q17.md` | 2026-11-24 |
-| Q18 | Claude Code always on the latest version: checked at every start, installed by itself, a button when one comes out while the app is open | todo | `.claude/plans/quality/PLAN-Q18.md` | — |
+| Q18 | Claude Code always on the latest version: checked at every start, installed by itself, a button when one comes out while the app is open | landed | `.claude/plans/quality/PLAN-Q18.md` | 2026-12-22 |
 | Q19 | Unneeded data goes: old app versions (current + 1 previous stay), leftovers of removed features | landed | — | 2026-12-22 |
 | Q20 | Every error is logged, in every part of the app, and found at once: the gaps closed, `problems.log`, byte counts per minute, timings of launcher and window | landed | — | 2026-12-22 |
 | Q21 | The app opens faster: the launcher's 1 s waits out (P1: 2.8 → 1.9 s in DEV) | landed | — | 2026-12-22 |

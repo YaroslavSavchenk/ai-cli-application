@@ -29,6 +29,7 @@ import {
   REASON_GENERIC,
   UpdateNotice,
   confirmBody,
+  waitingBody,
   wouldEndBody,
   fmtRunningFor,
   moreLabel,
@@ -206,6 +207,12 @@ test('confirm body: 0 / 1 / N read as English and promise that the sessions keep
   for (const s of [confirmBody(0), confirmBody(1), confirmBody(7), wouldEndBody(1), wouldEndBody(7), CONTINUE_NOTE]) {
     assert.ok(!/--\w/.test(s), `copy must not contain a flag: ${s}`);
   }
+});
+
+test('launches that still wait are named by count, and nothing is said when none does (Q18)', () => {
+  assert.equal(waitingBody(0), '');
+  assert.equal(waitingBody(1), 'The session that is still waiting to start will be cancelled.');
+  assert.equal(waitingBody(3), 'The 3 sessions that are still waiting to start will be cancelled.');
 });
 
 test('the second confirmation says beforehand that this time the sessions WILL end, and how they come back (D9 P4)', () => {

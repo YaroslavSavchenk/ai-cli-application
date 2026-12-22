@@ -166,7 +166,7 @@ registerHooks({
 });
 
 interface UpdateModule {
-  initUpdate(modalHost: unknown): { pill: unknown; toasts: unknown };
+  initUpdate(modalHost: unknown, waiting: () => number): { pill: unknown; toasts: unknown };
   openRestartConfirm(source?: 'settings' | 'settings-update' | 'pill' | 'toast'): void;
   closeRestartConfirm(): void;
   isRestartConfirmOpen(): boolean;
@@ -185,7 +185,9 @@ const settingsBtn = dom.doc.createElement('button');
 settingsScrim.append(settingsBtn);
 modalHost.append(settingsScrim);
 
-const { pill } = UP.initUpdate(modalHost) as { pill: FakeElement };
+/** Launches that wait for Claude Code (Q18); a test sets it. */
+let waitingLaunches = 0;
+const { pill } = UP.initUpdate(modalHost, () => waitingLaunches) as { pill: FakeElement };
 
 /** The confirmation's scrim: the last thing initUpdate appended. */
 const scrim = modalHost.children[modalHost.children.length - 1] as FakeElement;
@@ -284,6 +286,24 @@ test('the question names every running session, its project, and what it costs',
   assert.equal(dom.doc.activeElement, btn('Restart'), 'the commitment takes focus');
   UP.closeRestartConfirm();
   assert.equal(dom.doc.activeElement, settingsBtn, 'closing hands the keyboard back to the opener');
+});
+
+test('Restart and Update both say that a launch still waiting to start will be cancelled (Q18)', () => {
+  const body = (): string => byClass(modal, 'rs-lead').filter((n) => !n.hidden).at(-1)?.textContent ?? '';
+  const note = ' The session that is still waiting to start will be cancelled.';
+  for (const source of ['settings', 'settings-update'] as const) {
+    reset();
+    setSessions(session('s1'));
+    waitingLaunches = 1;
+    UP.openRestartConfirm(source);
+    const asked = body();
+    // It started while the question stood open: the new session repaints it.
+    waitingLaunches = 0;
+    for (const fn of H.subscribers) fn('sessions');
+    assert.match(body(), /^One session is running\..*reconnects to it\.$/, source);
+    assert.equal(asked, body() + note, source);
+    UP.closeRestartConfirm();
+  }
 });
 
 test('an open question follows a project rename: the row names the new project (Q12 review)', () => {

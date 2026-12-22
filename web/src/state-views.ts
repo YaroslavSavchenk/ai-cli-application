@@ -260,10 +260,13 @@ export function upsertSession(s: SessionInfo): void {
  * (`ui/resume-layout-model.ts`). A session that found no old pane gets a tab
  * of its own from the reconcile, like any session this page did not launch.
  * `pairs` link the OLD session id (`previousSessionId`) to the new session.
+ * `keepActive` leaves the user on the tab they are on (Q18: the resume waited
+ * and they went on working).
  */
 export function adoptResumed(
   snapshot: LayoutSnapshot,
   pairs: readonly { previousSessionId: string; session: SessionInfo }[],
+  keepActive = false,
 ): void {
   if (pairs.length === 0) return;
   for (const p of pairs) state.sessions.set(p.session.id, p.session);
@@ -278,7 +281,7 @@ export function adoptResumed(
     },
   );
   state.views = placed.views;
-  if (placed.active !== null) state.activeViewId = placed.active;
+  if (placed.active !== null && !keepActive) state.activeViewId = placed.active;
   reconcileViews();
   normalizeActive();
   saveUi();

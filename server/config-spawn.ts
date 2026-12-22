@@ -25,12 +25,14 @@ interface ChildRun<T> {
   timeoutMs: number;
   /** `start()` threw. */
   startThrew(): Error;
-  /** The timeout fired; SIGKILL has been sent. */
+  /** The timeout fired; the child has been killed. */
   timedOut(): Error;
   /** The child's `error` event (ENOENT, EACCES …). */
   failed(err: Error): Error;
   /** The child's `close` event: the value to resolve, or an Error to reject. Ignored once settled. */
   closed(code: number | null): T | Error;
+  /** How the timeout ends the child; default `killQuietly`, the child alone. Must not throw. */
+  kill?(child: ChildProcess): void;
   /** Wire the child's streams; `fail` rejects early (a stdout cap). */
   watch?(child: ChildProcess, fail: (err: Error) => void): void;
 }
@@ -73,7 +75,7 @@ export function runChild<T>(run: ChildRun<T>): Promise<T> {
     }
     run.watch?.(child, finish);
     timer = setTimeout(() => {
-      killQuietly(child);
+      (run.kill ?? killQuietly)(child);
       finish(run.timedOut());
     }, run.timeoutMs);
     if (typeof timer.unref === 'function') timer.unref();

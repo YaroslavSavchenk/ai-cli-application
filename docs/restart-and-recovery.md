@@ -109,6 +109,8 @@ A stopped WSL virtual machine — out of memory, or `wsl --shutdown` — takes
 the backend, the pty-host and every session with it; nothing inside Linux can
 survive that. Since v0.4.6 the app says why it happened and brings the
 sessions back by resuming them (spec: `.claude/plans/quality/PLAN-Q17.md`).
+When Claude Code is being updated at that moment and a Claude session is among
+them, the resume waits for it, with `Start now` to skip the wait.
 
 **Memory pressure hits a session first.** Every process a session starts gets
 an `oom_score_adj` of 500 right after spawn, so when WSL runs short of memory

@@ -126,7 +126,7 @@ test('setRuntime: notifies conn on change, is a no-op when the answer repeats', 
     installed: false,
     webBuild: 'assets/index-Br1e6z0Q.js',
     update: { available: false, reason: null },
-    claude: { version: '2.1.325', compat: 'ok' as const, min: '2.1.263', testedUpTo: '2.1.325' },
+    claude: { version: '2.1.325', compat: 'ok' as const, min: '2.1.263', testedUpTo: '2.1.325', update: { state: 'off' as const, latest: null, error: null } },
 
     // D9 P3: no pty-host (an in-process backend); the UI does not read it.
     ptyHost: null,
@@ -149,7 +149,7 @@ test('setRuntime: the Claude Code probe takes part in the change detection (D6)'
   // while the app runs is re-probed server-side and arrives on a later poll,
   // with every other field of the answer unchanged.
   const { kinds } = collectKinds();
-  const claude = { version: null, compat: 'unknown' as const, min: '2.1.263', testedUpTo: '2.1.325' };
+  const claude = { version: null, compat: 'unknown' as const, min: '2.1.263', testedUpTo: '2.1.325', update: { state: 'off' as const, latest: null, error: null } };
   const answer = {
     startedAt: new Date(Date.now() + 1000).toISOString(),
     serverCommit: 'd6d6d6d',
@@ -174,14 +174,46 @@ test('setRuntime: the Claude Code probe takes part in the change detection (D6)'
   // A verdict alone moving (same text) is a change too.
   st.setRuntime({ ...answer, claude: { ...claude, version: '2.1.400', compat: 'ok' } });
   assert.deepEqual(kinds, ['conn', 'conn', 'conn'], 'a new verdict is a change');
-  // So is the range (a backend of another release on the same port).
+  // The tested range is on no screen since Q18: nothing to redraw for it.
   st.setRuntime({ ...answer, claude: { ...claude, version: '2.1.400', compat: 'ok', testedUpTo: '2.1.400' } });
-  assert.deepEqual(kinds, ['conn', 'conn', 'conn', 'conn'], 'a new testedUpTo is a change');
+  assert.deepEqual(kinds, ['conn', 'conn', 'conn'], 'testedUpTo alone is no change');
   st.setRuntime({
     ...answer,
     claude: { ...claude, version: '2.1.400', compat: 'ok', testedUpTo: '2.1.400', min: '2.1.270' },
   });
-  assert.deepEqual(kinds, ['conn', 'conn', 'conn', 'conn', 'conn'], 'a new min is a change');
+  assert.deepEqual(kinds, ['conn', 'conn', 'conn', 'conn'], 'a new min is a change');
+  st.forgetClaude();
+  assert.equal(st.state.claude, null);
+  assert.deepEqual(kinds, ['conn', 'conn', 'conn', 'conn', 'conn'], 'and so is not knowing any more (Q18)');
+});
+
+test('setRuntime: every part of the Claude Code install state is a change (Q18)', () => {
+  // The card, the Settings fact and a waiting launch all hear of an install
+  // through this one notification; a part left out is a launch that never starts.
+  const answer = {
+    startedAt: new Date(Date.now() + 2000).toISOString(),
+    serverCommit: 'd6d6d6d',
+    version: null,
+    installed: false,
+    webBuild: null,
+    update: { available: false, reason: null },
+    ptyHost: null,
+  };
+  const off = { state: 'off' as const, latest: null, error: null };
+  const claude = { version: '2.1.325', compat: 'ok' as const, min: '2.1.263', testedUpTo: '2.1.325', update: off };
+  st.setRuntime({ ...answer, claude });
+  const { kinds } = collectKinds();
+  const steps = [
+    { state: 'installing' as const, latest: null, error: null },
+    { state: 'installing' as const, latest: '2.1.356', error: null },
+    { state: 'failed' as const, latest: '2.1.356', error: null },
+    { state: 'failed' as const, latest: '2.1.356', error: 'No space left' },
+  ];
+  steps.forEach((update, i) => {
+    st.setRuntime({ ...answer, claude: { ...claude, update } });
+    st.setRuntime({ ...answer, claude: { ...claude, update: { ...update } } });
+    assert.equal(kinds.length, i + 1, JSON.stringify(update));
+  });
 });
 
 test('setRuntime: an INSTALLED backend carries its version and flag beside the commit', () => {
@@ -198,7 +230,7 @@ test('setRuntime: an INSTALLED backend carries its version and flag beside the c
     installed: true,
     webBuild: 'assets/index-Br1e6z0Q.js',
     update: { available: false, reason: null },
-    claude: { version: '2.1.325', compat: 'ok' as const, min: '2.1.263', testedUpTo: '2.1.325' },
+    claude: { version: '2.1.325', compat: 'ok' as const, min: '2.1.263', testedUpTo: '2.1.325', update: { state: 'off' as const, latest: null, error: null } },
 
     // D9 P3: no pty-host (an in-process backend); the UI does not read it.
     ptyHost: null,

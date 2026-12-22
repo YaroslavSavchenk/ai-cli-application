@@ -185,6 +185,11 @@ export interface ApiDeps {
    */
   claude?: () => ClaudeStatus;
   /**
+   * POST /api/claude/update (Quality Q18): start the install, or why not
+   * (server/claude-update.ts `request`). Absent in unit-test harnesses: 503.
+   */
+  claudeUpdate?: () => 'started' | 'running' | 'current' | 'off';
+  /**
    * Nocturne D9 P3: the pty-host this backend is connected to, for GET
    * /api/runtime (server/pty-host-broker.ts `status`). Absent in unit-test
    * harnesses: the body then says null, as an in-process backend does.

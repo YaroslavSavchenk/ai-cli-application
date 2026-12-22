@@ -343,7 +343,9 @@ smoke_test() {
   say 'Smoke test: booting the bundled backend...'
   (
     cd "$STAGE"
-    exec env AI_SM_DATA_DIR="$data" "$STAGED_NODE" server/index.ts
+    # AI_SM_CLAUDE_UPDATE=0: an installed backend updates Claude Code (Q18);
+    # a smoke test must not do that to the machine it builds on.
+    exec env AI_SM_DATA_DIR="$data" AI_SM_CLAUDE_UPDATE=0 "$STAGED_NODE" server/index.ts
   ) >"$out" 2>&1 &
   local pid=$!
 

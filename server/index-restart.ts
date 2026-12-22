@@ -65,6 +65,8 @@ interface RestartWiring {
   telemetry: TelemetryWatcher;
   agents: AgentsWatcher;
   releaseChecker: ReleaseChecker | undefined;
+  /** Q18: a parent that handed over must not start an install; one that runs is adopted by the child. */
+  claude: { stop: () => void };
   /** The successful-poll counter: stopped here so the last window is written. */
   polls: PollTally;
   server: Server;
@@ -93,6 +95,7 @@ export function createRestartController(wiring: RestartWiring): RestartControlle
     telemetry,
     agents,
     releaseChecker,
+    claude,
     polls,
     server,
     upgrade,
@@ -131,6 +134,7 @@ export function createRestartController(wiring: RestartWiring): RestartControlle
       telemetry.stop();
       agents.stop();
       releaseChecker?.stop();
+      claude.stop();
       polls.stop();
       // Q17: written BEFORE the child is told `go` (the standby judges at
       // `go`) and before the sessions are handed over or ended. A restart is

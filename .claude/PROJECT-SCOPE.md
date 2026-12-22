@@ -66,7 +66,8 @@ at its end (`## From the scope doc (moved 2026-09-23)`).
   unsent with 1013 — that client reconnects at the maximum backoff and gets
   the replay; the session is untouched. Authed `GET /api/runtime` body is
   exactly `{ startedAt, serverCommit, version, installed, webBuild, update,
-  claude, ptyHost }` (`claude` since D6: `{ version, compat, min, testedUpTo }`;
+  claude, ptyHost }` (`claude` since D6: `{ version, compat, min, testedUpTo }`, since Q18 also
+  `update: { state, latest, error }`;
   `ptyHost` since D9 P3: `{ build, proto }` of the pty-host holding the
   sessions, or null).
   Since Q17 every shutdown path first writes `<dataDir>/last-exit.json`
@@ -91,7 +92,8 @@ at its end (`## From the scope doc (moved 2026-09-23)`).
   Claude Code ≥ 2.1.263: the supported range (2.1.263, tested up to 2.1.325)
   lives in `shared/claude-compat.ts`, and one `claude --version` probe (argv
   only, after listen, re-run when the binary changes) places the installed
-  version against it — it never blocks a launch (D6). Known limit: a `--continue`
+  version against it, again right after an install; the server never blocks a
+  launch (D6; the browser holds a Claude launch during an install, Q18). Known limit: a `--continue`
   launch cannot be pinned (resumes with `--continue`, button "start again").
   A client-supplied `--session-id`/`--resume <uuid>` is adopted as the key.
   A blank session name makes the title the project name (the Launch Name
@@ -115,7 +117,8 @@ at its end (`## From the scope doc (moved 2026-09-23)`).
   after 10 s unreachable (not during its own restart/update) an offline
   panel, "The app stopped responding", with `Restart` in the WebView2 host
   (host message `relaunch`); a page relaunched that way (`localStorage`
-  `aism.recover`, ≤ 10 min old) resumes at once and says "N sessions
+  `aism.recover`, ≤ 10 min old) resumes at once (after a running
+  Claude Code install, Q18) and says "N sessions
   resumed"; any other boot offers `Resume N sessions` + `Dismiss` with the
   cause sentence. Resumed sessions take their old tab/pane places from a
   layout snapshot read before `loadUi` prunes it; one that fails stays in
@@ -201,7 +204,9 @@ at its end (`## From the scope doc (moved 2026-09-23)`).
   idle exit, default 60 s) and `AI_SM_PTY_HOST_ORPHAN_MS` (orphan grace,
   default 10 min, floor 1 s), passed to the pty-host the backend starts.
   PTYs inherit none of them (nor `AI_SM_HOME_OVERRIDE`, nor the pty-host's
-  `AI_SM_PTY_HOST_BUILD`). Test-only since Q19: `AI_SM_PRUNE_DELAY_MS`. UI: Settings → Background service
+  `AI_SM_PTY_HOST_BUILD`). Test-only since Q19: `AI_SM_PRUNE_DELAY_MS`. Since Q18, inherited by no PTY:
+  `AI_SM_CLAUDE_UPDATE` (`1` = on in a clone, `0` = off everywhere) and
+  `AI_SM_CLAUDE_RELEASES_BASE` (loopback only, refuse-to-start otherwise). UI: Settings → Background service
   `Restart service`, toast + amber `Update` pill; the dialog can be hidden
   during the preflight, locked during reconnect. A page whose token is
   rejected without having asked for a restart probes `/health` for 5 s and
@@ -333,6 +338,23 @@ at its end (`## From the scope doc (moved 2026-09-23)`).
   (loopback only, refuse-to-start otherwise), `AI_SM_UPDATE_FIRST_MS`,
   `AI_SM_UPDATE_INTERVAL_MS` (floored at 1000 ms).
   History: `memory/decisions/in-app-update.md`.
+- **Claude Code stays on the latest version** (user, 2026-12-22; Q18, spec
+  `.claude/plans/quality/PLAN-Q18.md`). Installed app only. Check: one
+  anonymous GET to `downloads.claude.ai/claude-code-releases/latest` after
+  listen (a failed first one retried for ~3.5 min), then hourly; the version is
+  only compared, never put in argv. The first answer of a run installs by
+  itself: `claude install latest`, argv only, the absolute path from PATH, 10
+  min at most, and only when `claude` is a native install (an npm or package
+  one is never touched). A version found later gets a button (`POST
+  /api/claude/update`: `202` · `409` · `503`). Only the version probe afterwards decides
+  whether it worked. `DISABLE_AUTOUPDATER` = button only, `DISABLE_UPDATES` =
+  off. An install outlives the backend; the next one adopts it through
+  `<dataDir>/claude-install.json`. In the browser every Claude launch and
+  resume goes through `web/src/ui/session-start.ts`, which waits for a running
+  check or install with `Cancel` and `Start now`; other tools never wait (a
+  mixed resume after a WSL stop does). The "newer than tested" notice is gone;
+  `testedUpTo` stays for the log and the release notes.
+  History: `memory/decisions/q18-claude-code-always-latest.md`.
 - WSL2 localhost forwarding is how Windows reaches the backend.
 
 ## Features (decided)
@@ -561,7 +583,7 @@ pre-2026-09-23 wording in the note named at the end of each bullet.
   output`), Keyboard (the whole table from `web/src/ui/shortcuts-rows.ts`),
   Terminal colours (presets + custom ground and text, terminal only,
   `web/src/ui/theme.ts`, `prefs.theme = { ground, text }`; Nocturne = no
-  override), Background service (version, uptime, `Restart service`,
+  override), Background service (version, uptime, the Claude Code version with `Install` when a newer one is out, `Restart service`,
   `Check for updates`). The old "decided four" and their backends stay
   deleted. Launch pre-selection: per-project defaults in `projects.json`,
   hardcoded fallback; a per-launch choice always wins. History:

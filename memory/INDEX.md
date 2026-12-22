@@ -36,7 +36,8 @@ superseded. Conventions live in `.claude/skills/memory/SKILL.md`.
 
 - [[pty-host-session-survival]] — 2026-11-20 (user): D9 — a pty-host per data dir owns the PTYs so restart, update and crash keep sessions (decisions 25–27); resume-restore and tmux rejected
 - [[d7-media-viewer]] — 2026-10-21 (user): images, video, PDF open as a viewer tab; SVG also as text; src via a path-bound ticket (`GET /api/fs/media`), never the token in a URL
-- [[d6-claude-code-compat-guard]] — 2026-10-13 (user): out-of-range notice with Check for updates only, hidden per Claude Code version; Always ask → `--permission-mode manual`
+- [[q18-claude-code-always-latest]] — 2026-12-22 (user): the app runs `claude install latest` itself at every start, a button later; Claude launches wait with `Start now`; "newer than tested" notice gone
+- [[d6-claude-code-compat-guard]] — 2026-10-13 (user): "too old" notice hidden per Claude Code version, early-exit banner; Always ask → `--permission-mode manual`; amended by Q18
 - [[d1-project-prefs-and-model-pool]] — 2026-10-13: per-project Edit (name, model, permission, effort); Claude models pinned by version, newest 4 on top, the rest under Older models
 - [[c2-mascot-waits-for-background-work]] — 2026-09-26: one turn verdict for dot, pill and mascot — Working while background agents/workflows live, Waiting for you on questions
 - [[b6-settings-live]] — 2026-09-22: Settings live — hideable tool cards, Reopen tabs on start, Check for updates on the page, the sticky last port, one shared Keyboard rows module

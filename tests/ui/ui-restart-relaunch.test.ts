@@ -81,7 +81,7 @@ registerHooks({
 });
 
 interface UpdateModule {
-  initUpdate(modalHost: unknown): { pill: unknown; toasts: unknown };
+  initUpdate(modalHost: unknown, waiting: () => number): { pill: unknown; toasts: unknown };
   openRestartConfirm(source?: 'settings'): void;
   closeRestartConfirm(): void;
   isRestartConfirmOpen(): boolean;
@@ -93,7 +93,7 @@ const win = dom.win as unknown as { chrome?: unknown };
 
 const modalHost = dom.doc.createElement('div');
 dom.body.append(modalHost);
-UP.initUpdate(modalHost);
+UP.initUpdate(modalHost, () => 0);
 const scrim = modalHost.children[modalHost.children.length - 1] as FakeElement;
 const modal = scrim.children[0] as FakeElement;
 /** The footer's visible buttons, in order. */

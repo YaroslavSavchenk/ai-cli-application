@@ -22,7 +22,9 @@ Running from a clone instead: [development.md](development.md).
 - **Claude Code inside that distribution**, if you want Claude sessions. The
   Setup offers to install it for you — switched off by default, on a page that
   shows the exact command and the site it comes from. Resuming a specific past
-  conversation needs Claude Code 2.1.263 or newer.
+  conversation needs Claude Code 2.1.263 or newer. The app then keeps a native
+  Claude Code on the latest version ([below](#updating)); one installed with npm
+  or a package manager is never touched.
 - **The other agents, if you want them**: Codex, Gemini CLI and Grok, each
   installed by you inside the distribution. The Setup never installs these, and
   the New session dialog shows a card as "Not installed" until the backend
@@ -97,6 +99,13 @@ and, when there is one, shows a notice and an `Update` mark in the top bar.
 **Settings → Background service** has `Check for updates` for asking right
 away, and `Download it yourself` opens the Releases page when the app's own
 route failed. A clone never checks for updates.
+
+**Claude Code** is updated separately: at every start, then every hour, the app
+asks `downloads.claude.ai` for the latest version (one anonymous request). At
+the start it runs `claude install latest` by itself; later it offers an
+`Install` button. That command also sets Claude Code's own update channel to
+`latest`. With `DISABLE_AUTOUPDATER` in the environment the app only offers the
+button, with `DISABLE_UPDATES` it does nothing.
 
 By hand: download the newer `AI-Session-Manager-Setup-<version>.exe` and run
 it. It upgrades in place, keeps everything, and you may leave the app open

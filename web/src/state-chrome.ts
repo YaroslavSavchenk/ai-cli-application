@@ -358,7 +358,10 @@ export function setRuntime(r: RuntimeStatusResponse): void {
     state.claude?.version !== r.claude?.version ||
     state.claude?.compat !== r.claude?.compat ||
     state.claude?.min !== r.claude?.min ||
-    state.claude?.testedUpTo !== r.claude?.testedUpTo;
+    // Q18: the install state the card, the Settings fact and a waiting launch follow.
+    state.claude?.update?.state !== r.claude?.update?.state ||
+    state.claude?.update?.latest !== r.claude?.update?.latest ||
+    state.claude?.update?.error !== r.claude?.update?.error;
   const changed =
     state.serverStartedAt !== r.startedAt ||
     state.serverCommit !== r.serverCommit ||
@@ -373,6 +376,12 @@ export function setRuntime(r: RuntimeStatusResponse): void {
   state.update = r.update ?? null;
   state.claude = r.claude ?? null;
   if (changed) notify('conn');
+}
+
+/** The backend stopped answering during an install (Q18): what Claude Code does now is unknown. */
+export function forgetClaude(): void {
+  state.claude = null;
+  notify('conn');
 }
 
 /**

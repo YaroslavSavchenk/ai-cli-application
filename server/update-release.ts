@@ -431,7 +431,7 @@ function headerInt(res: Response, name: string): number | undefined {
  * reading — `res.text()` would have allocated the whole thing first — and a
  * body that exceeds it is an error, never a truncated parse.
  */
-async function readCappedText(res: Response, cap: number): Promise<string> {
+export async function readCappedText(res: Response, cap: number): Promise<string> {
   const body = res.body;
   if (body === null) return '';
   const reader = body.getReader();

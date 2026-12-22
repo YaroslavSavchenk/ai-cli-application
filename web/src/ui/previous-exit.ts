@@ -14,6 +14,9 @@
  *     question), then "3 sessions resumed".
  *   - 200 otherwise (a start from the shortcut): the notice offers
  *     `Resume N sessions` and `Dismiss`.
+ * With Claude Code being installed the resume waits (Q18,
+ * `./session-start.ts`): this card steps aside for the one that says so, and
+ * `Cancel` there brings the offer back.
  * The resume is idempotent on the server: an answer with two empty lists
  * means another window (or an earlier press) already did it — the card goes
  * away and the session list is fetched, never "0 sessions resumed".
@@ -33,6 +36,7 @@ import * as st from '../state.ts';
 import { formatError, log } from '../log.ts';
 import { logCaught } from '../log-caught.ts';
 import { el, button } from './util.ts';
+import { resumePreviousExit } from './session-start.ts';
 import {
   DISMISS_LABEL,
   RECOVER_KEY,
@@ -139,8 +143,15 @@ export function initPreviousExit(
     dismissBtn.disabled = true;
     resumeBtn.textContent = RESUMING_LABEL;
     let answer: PreviousExitResumeResponse | null;
+    let movedOn = false;
     try {
-      answer = parseResumeAnswer(await api.resumePreviousExit());
+      const started = await resumePreviousExit(snapshot, notice.sessions, { key: 'previous exit', onWait: close });
+      if (started === null) {
+        offer('');
+        return;
+      }
+      movedOn = started.movedOn;
+      answer = parseResumeAnswer(started.value);
     } catch (err) {
       log.warn(`previous exit: resume (${how}) failed: ${formatError(err)}`);
       answer = null;
@@ -163,7 +174,7 @@ export function initPreviousExit(
         });
       return;
     }
-    st.adoptResumed(snapshot, resumed);
+    st.adoptResumed(snapshot, resumed, movedOn);
     title.textContent = resumed.length > 0 ? resumedTitle(resumed.length) : stoppedTitle(notice.sessions);
     body.textContent = causeSentence(notice);
     fail.textContent = failedLine(failed.length);

@@ -78,6 +78,7 @@ import {
   summarizeRunning,
   updateLead,
   versionFact,
+  waitingBody,
   wouldEndBody,
   type ConfirmSummary,
 } from './update-model.ts';
@@ -208,7 +209,11 @@ export function applyRuntime(): void {
   ctl?.applyRuntime();
 }
 
-export function initUpdate(modalHost: HTMLElement): { pill: HTMLElement; toasts: HTMLElement } {
+/**
+ * `waiting` counts the launches that still wait for Claude Code (Q18). Handed
+ * in, not imported: `./session-start.ts` reaches this module already.
+ */
+export function initUpdate(modalHost: HTMLElement, waiting: () => number): { pill: HTMLElement; toasts: HTMLElement } {
   const notice = new UpdateNotice();
 
   // ---- topbar pill ---------------------------------------------------------
@@ -489,7 +494,8 @@ export function initUpdate(modalHost: HTMLElement): { pill: HTMLElement; toasts:
       (s) => st.projectName(s.projectId),
     );
     leadUpdate.textContent = mode === 'update' ? updateLead(st.state.update?.release) : '';
-    bodyText.textContent = ending ? wouldEndBody(summary.count) : confirmBody(summary.count);
+    const running = ending ? wouldEndBody(summary.count) : confirmBody(summary.count);
+    bodyText.textContent = `${running} ${waitingBody(waiting())}`.trimEnd();
     list.replaceChildren(
       ...summary.rows.map((r) => {
         const li = el('li', 'rs-row');

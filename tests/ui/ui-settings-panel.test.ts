@@ -208,7 +208,7 @@ test('the Background service page states the two facts and keeps both existing v
   const page = panelOf('service');
   assert.equal(
     byClass(page, 'sg-lead')[0]?.textContent,
-    'Your sessions run in a service that keeps going while this window is open. Restarting it picks up a new version of the app. Every running session closes, but stays in history.',
+    'Your sessions run in a service that keeps going while this window is open. Restarting it picks up a new version of the app. Sessions stay open.',
   );
   assert.equal(byClass(page, 'sg-svcver')[0]?.textContent, 'Version 0.2.0');
   assert.equal(byClass(page, 'sg-svcup')[0]?.textContent, 'Running for 2h 15m');
@@ -221,7 +221,7 @@ test('the Background service page states the two facts and keeps both existing v
   H.facts = { runningFor: 'just started', version: '0.4.0', claude: null };
   for (const fn of H.subscribers) fn('conn');
   assert.equal(byClass(page, 'sg-svcver')[0]?.textContent, 'Version 0.4.0');
-  assert.equal(byClass(page, 'sg-svcup')[0]?.textContent, 'Running for just started');
+  assert.equal(byClass(page, 'sg-svcup')[0]?.textContent, 'Started just now');
   assert.equal(check.hidden, false, 'an installed app can go and get one');
 
   // What the check does is pinned in tests/ui/ui-settings-b6.test.ts; here it only

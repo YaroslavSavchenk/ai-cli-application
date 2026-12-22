@@ -111,6 +111,12 @@ export interface DataPaths {
    */
   updateCheckFile: string;
   /**
+   * The Claude Code installer that is running right now (mode 0600, atomic —
+   * server/claude-install.ts, PLAN-QUALITY Q18), so a restart during an
+   * install adopts it instead of starting a second one. Gone when it ends.
+   */
+  claudeInstallFile: string;
+  /**
    * The port this backend last bound (mode 0600, atomic — server/last-port.ts).
    * Tried first on the next start so the frontend's localStorage, which is
    * scoped to the origin INCLUDING the port, keeps the saved tab layout
@@ -249,6 +255,7 @@ export function resolveDataPaths(): DataPaths {
     statuslineCacheFile: join(dataDir, 'statusline-cache.json'),
     updatesDir: join(dataDir, 'updates'),
     updateCheckFile: join(dataDir, 'update-check.json'),
+    claudeInstallFile: join(dataDir, 'claude-install.json'),
     lastPortFile: join(dataDir, 'last-port.json'),
     lastExitFile: join(dataDir, 'last-exit.json'),
     // Claude Code's own directory, off the data dir on purpose: it is read
@@ -370,6 +377,12 @@ export const DEFAULT_UPDATE_API_BASE = 'https://api.github.com';
 /** Where release ASSETS are downloaded from when the seam is unset. */
 export const DEFAULT_UPDATE_ASSET_BASE = 'https://github.com';
 
+/**
+ * Where Claude Code's own releases are published (Quality Q18): the check for
+ * a newer one asks this host, without a header that names this app.
+ */
+export const DEFAULT_CLAUDE_RELEASES_BASE = 'https://downloads.claude.ai';
+
 /** Every GitHub request (REST client, release check, asset download) MUST carry a User-Agent. */
 export const USER_AGENT = 'ai-cli-session-manager';
 
@@ -388,6 +401,17 @@ export function resolveUpdateApiBase(): string {
 }
 
 /**
+ * The Claude Code release host, unless AI_SM_CLAUDE_RELEASES_BASE overrides it
+ * with a loopback origin (offline tests). Throws on anything else, and the
+ * caller then refuses to start, like the two bases beside it.
+ */
+export function resolveClaudeReleasesBase(): string {
+  const override = (process.env['AI_SM_CLAUDE_RELEASES_BASE'] ?? '').trim();
+  if (override === '') return DEFAULT_CLAUDE_RELEASES_BASE;
+  return assertLoopbackApiBase(override, 'AI_SM_CLAUDE_RELEASES_BASE');
+}
+
+/**
  * Hostnames accepted for an AI_SM_GITHUB_API_BASE override. Exact allowlist —
  * NOT a 127.0.0.0/8 range check — so 127.0.0.2, 0.0.0.0, or any routable host is
  * refused. `localhost` is included for ergonomics; pointing it elsewhere needs
@@ -398,12 +422,13 @@ const LOOPBACK_API_HOSTS = new Set(['127.0.0.1', 'localhost', '[::1]']);
 /**
  * Validate a loopback-only API base override and return its normalized origin.
  *
- * TWO CALLERS, one rule (generalised 2026-09-09 for phase E): the GitHub REST
- * base (`AI_SM_GITHUB_API_BASE`, where the stored credential is sent) and the
+ * THREE CALLERS, one rule (generalised 2026-09-09 for phase E): the GitHub REST
+ * base (`AI_SM_GITHUB_API_BASE`, where the stored credential is sent), the
  * release-check base (`AI_SM_UPDATE_API_BASE`, where "is there a new version?"
- * is asked and, with the seam set, where the Setup.exe is downloaded from).
+ * is asked and, with the seam set, where the Setup.exe is downloaded from) and
+ * the Claude Code release host (`AI_SM_CLAUDE_RELEASES_BASE`, Q18).
  * `varName` only names the variable in the refusal text — the rule itself is
- * identical, and deliberately so: both are test-only seams whose accepted
+ * identical, and deliberately so: all are test-only seams whose accepted
  * values must never include a routable host.
  *
  * SECURITY: this knob decides where the stored GitHub credential (device-flow

@@ -112,12 +112,15 @@ const STUB_SRC: Record<string, string> = {
       if (H.nextCheckError !== null) { const e = H.nextCheckError; H.nextCheckError = null; throw e; }
       return H.update;
     }
+    export class ApiError extends Error {}
+    export async function installClaude() {}
     export async function getRuntime() { H.runtimeCalls++; return { update: H.update }; }`,
   state: `
     const H = globalThis.__sgB6;
     export const state = {
       get sessions() { return new Map(); },
       get installed() { return H.installed; },
+      claude: null,
     };
     export function projectName() { return null; }
     export function setRuntime() {}
@@ -135,8 +138,9 @@ const STUB_SRC: Record<string, string> = {
 
 registerHooks({
   resolve(specifier, context, nextResolve) {
-    // update-check.ts (D6) is the Settings page's check, moved: the same stubs.
-    if (/\/web\/src\/ui\/(?:settings(?:-apikeys|-service)?|update-check)\.ts$/.test(context.parentURL ?? '')) {
+    // The page's two acts and the runtime re-read live in modules of their own
+    // (D6, Quality Q18): the same stubs.
+    if (/\/web\/src\/ui\/(?:settings(?:-apikeys|-service)?|update-check|claude-install|runtime-poll)\.ts$/.test(context.parentURL ?? '')) {
       const m = /^(?:\.\.\/(api|state|log)|\.\/(update))\.ts$/.exec(specifier);
       const name = m?.[1] ?? m?.[2];
       if (name !== undefined) return { url: `b6-stub:${name}`, shortCircuit: true };

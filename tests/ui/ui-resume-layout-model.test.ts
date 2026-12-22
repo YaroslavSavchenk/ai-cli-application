@@ -213,6 +213,16 @@ test('the snapshot is read before loadUi prunes, and the resume puts each sessio
   assert.deepEqual(saved.views.map((v) => v.id).slice(1), ['pair', 'solo'], 'the arrangement is saved');
 });
 
+test('a resume that waited (Q18) puts the sessions back and leaves the user on their tab', () => {
+  storeBag('run-before');
+  const snap = st.readLayoutSnapshot();
+  st.loadUi({ reopen: false, run: 'run-now' });
+  const here = st.state.activeViewId;
+  st.adoptResumed(snap, [{ previousSessionId: 'old-a', session: mkSession('new-a') }], true);
+  assert.equal(st.viewOfSession('new-a')?.id, 'pair');
+  assert.equal(st.state.activeViewId, here);
+});
+
 test('a session the stored layout never had gets a tab of its own', () => {
   storeBag('r');
   const snap = st.readLayoutSnapshot();

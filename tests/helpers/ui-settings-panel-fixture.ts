@@ -13,6 +13,7 @@
  */
 import assert from 'node:assert/strict';
 import { registerHooks } from 'node:module';
+import type { ClaudeStatus } from '../../shared/protocol-runtime.ts';
 import type { SessionInfo, UiPrefs } from '../../shared/protocol.ts';
 import { byClass, installDom, type FakeElement } from './fake-dom.ts';
 import { drainMicrotasks } from './helpers.ts';
@@ -60,6 +61,10 @@ export interface Harness {
   keyDeletes: string[];
   /** When set, the next save (or delete) rejects with this error. */
   nextKeyError: Error | null;
+  /** Quality Q18: `state.claude`, and the installs asked for. */
+  claude: ClaudeStatus | null;
+  installs: number;
+  nextInstallError: Error | null;
 }
 
 export const H: Harness = {
@@ -88,6 +93,9 @@ export const H: Harness = {
   keySaves: [],
   keyDeletes: [],
   nextKeyError: null,
+  claude: null,
+  installs: 0,
+  nextInstallError: null,
 };
 (globalThis as unknown as Record<string, unknown>).__sgHarness = H;
 
@@ -112,12 +120,18 @@ export const STUB_SRC: Record<string, string> = {
       if (H.nextCheckError !== null) { const e = H.nextCheckError; H.nextCheckError = null; throw e; }
       return H.update;
     }
+    export class ApiError extends Error {}
+    export async function installClaude() {
+      H.installs++;
+      if (H.nextInstallError !== null) { const e = H.nextInstallError; H.nextInstallError = null; throw e; }
+    }
     export async function getRuntime() { H.runtimeCalls++; return { update: H.update }; }`,
   state: `
     const H = globalThis.__sgHarness;
     export const state = {
       get sessions() { return H.sessions; },
       get installed() { return H.installed; },
+      get claude() { return H.claude; },
     };
     export function projectName(id) { return H.projectNames[id] ?? null; }
     export function setRuntime(r) { H.runtimes.push(r); }
@@ -135,8 +149,9 @@ export const STUB_SRC: Record<string, string> = {
 
 registerHooks({
   resolve(specifier, context, nextResolve) {
-    // update-check.ts (D6) is the Settings page's check, moved: the same stubs.
-    if (/\/web\/src\/ui\/(?:settings(?:-apikeys|-service)?|update-check)\.ts$/.test(context.parentURL ?? '')) {
+    // The page's two acts and the runtime re-read live in modules of their own
+    // (D6, Quality Q18): the same stubs.
+    if (/\/web\/src\/ui\/(?:settings(?:-apikeys|-service)?|update-check|claude-install|runtime-poll)\.ts$/.test(context.parentURL ?? '')) {
       const m = /^(?:\.\.\/(api|state|log)|\.\/(update))\.ts$/.exec(specifier);
       const name = m?.[1] ?? m?.[2];
       if (name !== undefined) return { url: `sg-stub:${name}`, shortCircuit: true };

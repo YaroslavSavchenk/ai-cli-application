@@ -51,3 +51,8 @@ Also:
 - **Sessions survive a restart or an update** of the app, and come back by
   resume after WSL itself stopped: [restart-and-recovery.md](restart-and-recovery.md).
 - **In-app updates** for an installed copy: [install.md § Updating](install.md#updating).
+- **Claude Code kept on the latest version**: an installed app checks at every
+  start and installs a newer one by itself, usually within seconds. A Claude
+  session you start meanwhile waits for it, or starts right away with
+  `Start now`. A version that comes out while the app is open gets an
+  `Install` button.

@@ -252,9 +252,9 @@
   animation: fadeUp var(--t-fade) ease;
 }
 
-/* the Claude Code notice when the installed version is OLDER than the app
-   needs (D6): its launches will fail, so the one mark is the danger hue. A
-   newer-than-tested one keeps the attention rule — it may well work. */
+/* the Claude Code card when the installed version is OLDER than the app needs
+   (D6): its launches will fail, so the one mark is the danger hue. The install
+   and its outcome (Q18) keep the attention rule. */
 .ut-toast.is-danger {
   border-left-color: var(--color-danger);
 }
@@ -272,7 +272,10 @@
   gap: var(--space-3);
 }
 
+/* takes the room, so the spinner before it (Q18) stays at its side */
 .ut-title {
+  flex: 1;
+  min-width: 0;
   font-size: 12px;
   font-weight: 600;
   color: var(--color-text);
@@ -496,7 +499,8 @@
   color: var(--color-neutral-300);
 }
 
-.rs-spin {
+.rs-spin,
+.ut-spin {
   flex: none;
   width: 10px;
   height: 10px;

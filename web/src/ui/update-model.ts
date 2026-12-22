@@ -360,6 +360,9 @@ export function versionFact(version: string | null, commit: string | null): stri
   return version ?? commit ?? EMPTY;
 }
 
+/** `fmtRunningFor` under a minute; a view that puts words around a duration must not put them around this. */
+export const JUST_STARTED = 'just started';
+
 /**
  * How long the backend has been up, in the settings panel's words:
  * `just started` (< 1 min) · `41 min` · `3 h 41 min` · `2 d 3 h`. Not the
@@ -372,7 +375,7 @@ export function fmtRunningFor(iso: string | null, now: number = Date.now()): str
   const t = new Date(iso).getTime();
   if (Number.isNaN(t)) return EMPTY;
   const min = Math.floor(Math.max(0, now - t) / 60000);
-  if (min < 1) return 'just started';
+  if (min < 1) return JUST_STARTED;
   if (min < 60) return `${min} min`;
   const hours = Math.floor(min / 60);
   if (hours < 24) {
@@ -459,6 +462,17 @@ export function wouldEndBody(count: number): string {
 }
 
 /**
+ * What a restart does to launches that still wait for Claude Code (Q18,
+ * `./session-start.ts`): the wait lives in this page, and the page reloads.
+ * '' when none waits.
+ */
+export function waitingBody(waiting: number): string {
+  if (waiting === 0) return '';
+  if (waiting === 1) return 'The session that is still waiting to start will be cancelled.';
+  return `The ${waiting} sessions that are still waiting to start will be cancelled.`;
+}
+
+/**
  * The honest footnote for sessions started with Start from "The last
  * conversation in this project" (the launch dialog's `--continue` choice, the
  * former "Continue last conversation" checkbox):
@@ -478,8 +492,7 @@ export function moreLabel(more: number): string {
 
 /**
  * `Check for updates` (Nocturne B6, D4) — the button's words and the answers
- * it earns. ONE vocabulary for both places that ask: Settings → Background
- * service and, since D6, the Claude Code notice (`./update-check.ts` runs the
+ * it earns, on Settings → Background service (`./update-check.ts` runs the
  * check itself). The version in the online answer is the only string here that
  * came from outside the app; it passes `releaseSentence`'s shape gate first.
  */

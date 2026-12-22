@@ -35,6 +35,7 @@ import { commandLabel, modelLabel, toolIconFor } from './launch-args.ts';
 import { toolIcon } from './icons-tools.ts';
 import { groupHistory, scheduleHistoryRefresh } from './history.ts';
 import { killSession, requestTerminalFocus, focusedPaneDims } from './panes.ts';
+import { resumeHistory } from './session-start.ts';
 import { flash } from './statusline.ts';
 import { getBehaviour } from './prefs-model.ts';
 
@@ -60,24 +61,30 @@ function splitIntoActive(sessionId: string): void {
 /**
  * Resume one history entry. The server owns the argv (a claude conversation
  * comes back with `--resume <id>`, any other command respawns as it was), so
- * this posts only the pane size and takes the SessionInfo it gets back.
+ * this posts only the pane size and takes the SessionInfo it gets back. A
+ * Claude session may wait for an install first (Q18, `./session-start.ts`).
  */
 async function resumeEntry(entry: HistoryEntry): Promise<void> {
   // Entry ID + whether the server can pin a real conversation; never the
   // entry's title or cwd (the drawer already shows what the user picked).
   log.info(`resume: history entry=${entry.id} conversation=${entry.conversation}`);
-  let info;
+  let started;
   try {
-    info = await api.resumeHistory(entry.id, focusedPaneDims());
+    started = await resumeHistory(entry, focusedPaneDims(), { key: `history ${entry.id}` });
   } catch (err) {
     log.warn(`resume failed: entry=${entry.id} ${err instanceof Error ? err.message : String(err)}`);
     flash(`Could not start it again: ${err instanceof Error ? err.message : String(err)}`);
     return;
   }
+  if (started === null) return; // cancelled, or this entry already waits
+  const info = started.value;
   log.info(`resume ok: entry=${entry.id} session=${info.id}`);
   st.upsertSession(info); // gives the session its own tab
-  st.focusSession(info.id);
-  requestTerminalFocus();
+  if (started.movedOn) flash('The session has started in its own tab.');
+  else {
+    st.focusSession(info.id);
+    requestTerminalFocus();
+  }
   scheduleHistoryRefresh(); // the entry is live now — it leaves the ended list
 }
 

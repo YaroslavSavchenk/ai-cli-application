@@ -39,7 +39,7 @@ import { initHistory } from './ui/history.ts';
 import { installDropGuard } from './ui/filedrop.ts';
 import { getBehaviour, initBehaviour, initHiddenTools, initMascot } from './ui/prefs-model.ts';
 import { TOOL_CARDS } from './ui/launch-args.ts';
-import { applyRuntime } from './ui/update.ts';
+import { readRuntime } from './ui/runtime-poll.ts';
 import { loadTerminalFont, watchTerminalFont } from './ui/terminal.ts';
 import type { FontWaitResult } from './ui/font-ready.ts';
 import { startPresence } from './ws.ts';
@@ -286,11 +286,8 @@ async function boot(root: HTMLDivElement): Promise<void> {
   // awaited ONCE before loadUi() — B6 D3 keys the stored tabs on this run's
   // startedAt, so the answer must be in before the bag is read, or an F5 with
   // `Reopen tabs on start` off would read as a new app start and drop them.
-  const runtimeChecked: Promise<void> = api
-    .getRuntime()
+  const runtimeChecked: Promise<void> = readRuntime()
     .then((r) => {
-      st.setRuntime(r);
-      applyRuntime();
       // THE line that identifies this page in server.log: which bundle is
       // running against which backend run. A stale bundle talking to a fresh
       // backend (or the reverse) is the failure mode this exists to expose.

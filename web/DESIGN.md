@@ -331,11 +331,16 @@ the outlined danger button; the primary is the accent outline.
 - **Shortcuts overlay**, **delete** and **drop** dialogs, the unsaved-text
   question, the restart confirmation, the update toast and the boot overlay
   all wear the same language.
-- **Claude Code notice** (`ui/claude-notice.ts`, D6): a second card in the
+- **Claude Code card** (`ui/claude-notice.ts`, D6, Q18): a second card in the
   update toast's stack (`ut-stack`), under the update toast when both show.
-  Same card; the left rule is danger for a Claude Code older than the app
-  needs, attention for one newer than tested. One action, `Check for
-  updates` (the shared check, `ui/update-check.ts`), plus × and `Hide`.
+  One card, one message at a time: being installed (the restart dialog's
+  spinner before the title, no figure), not installed (`Try again`), too old
+  (`Hide`, and `Install` when the app can), available (`Later`, `Install`),
+  installed (gone after 8 s). The left rule is danger only for a Claude Code
+  older than the app needs. A Claude session that waits for the install waits
+  HERE, whichever button started it (`ui/session-start.ts`): the card then
+  carries `Cancel` and `Start now`. A session that starts by itself after the
+  user went on working opens in its own tab and leaves the keyboard alone.
 
 ### GitHub credential input — binding (design gate, `ui/github-token.ts`, wired from `ui/github.ts`)
 
@@ -369,8 +374,9 @@ A modal with a left nav of five pages, all live:
 - **Keyboard** — the whole shortcuts table, drawn from the same rows as the
   overlay (`ui/shortcuts-rows.ts`).
 - **Terminal colours** — see below.
-- **Background service** — version, uptime, the Claude Code version
-  against the tested range (D6), `Check for updates`, `Restart service`.
+- **Background service** — version, uptime, the Claude Code version with the
+  latest one when that is newer and `Install` when the app can (D6, Q18),
+  `Check for updates` (of the app), `Restart service`.
 
 ## Terminal colours (B9)
 

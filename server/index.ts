@@ -25,7 +25,7 @@
  * called at the point it ran from: index-banner.ts (the boot banner),
  * index-stores.ts (stores and watchers), index-update.ts (update checks and
  * the updater), index-restart.ts (the restart wiring); split O8 and Quality Q5.
- * index-claude.ts (the Claude Code version watch, Nocturne D6), index-ptyhost.ts
+ * index-claude.ts (the Claude Code version and updates, D6 + Q18), index-ptyhost.ts
  * (the pty-host broker and the boot's adoption step, Nocturne D9 P3),
  * index-prune.ts (the once-a-run removal of old app versions, Quality Q19).
  *
@@ -214,10 +214,11 @@ logBootBanner(boot, {
 });
 if (!standbyWaiting) logWebBuild(boot, webBuild);
 
-// The Claude Code version watch and the /api/tools probe that re-checks it
-// (Nocturne D6): server/index-claude.ts. Spawns nothing here; the probe starts
-// in the `listening` handler so it never delays boot.
-const { claude, tools } = createClaudeWiring({ log, installed });
+// The Claude Code version watch, the /api/tools probe that re-checks it
+// (Nocturne D6) and the updater that keeps it the latest (Quality Q18):
+// server/index-claude.ts. Spawns nothing here; the probe and the check start in
+// the `listening` handler so they never delay boot.
+const claude = createClaudeWiring({ log, installed, paths });
 
 // Who owns the PTYs (Nocturne D9 P3): the data dir's pty-host process, through
 // a broker that connects at boot, starts one on the first spawn and falls back
@@ -349,8 +350,9 @@ const apiDeps: ApiDeps = {
   previousExit,
   github,
   keys,
-  tools,
-  claude: () => claude.status(),
+  tools: claude.tools,
+  claude: claude.status,
+  claudeUpdate: claude.update,
   ptyHost: () => ptyHosts.status(),
   webDistDir,
   serverCommit,
@@ -490,7 +492,8 @@ server.on('listening', () => {
   releaseChecker?.start();
   // Nocturne D6: after listen, never awaited — /health and the first page load
   // do not wait for `claude --version`; GET /api/runtime says `unknown` until it
-  // answers and the UI's 30 s poll picks the answer up.
+  // answers and the UI's 30 s poll picks the answer up. Q18: the first check
+  // for a newer one goes out at the same moment.
   void claude.start();
 });
 
@@ -596,6 +599,7 @@ const restart = createRestartController({
   telemetry,
   agents,
   releaseChecker,
+  claude,
   polls,
   server,
   upgrade,

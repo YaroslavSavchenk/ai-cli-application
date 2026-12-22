@@ -1,20 +1,17 @@
 /**
- * `Check for updates` — the ONE check, for every button that offers it
- * (Nocturne D6: moved out of `./settings-service.ts`, where it was the Settings
- * page's private `runCheck`, so the Claude Code notice can call the same one
- * instead of a copy). The words and the answers are `./update-model.ts`'s;
- * each caller paints its own answer line through `CheckHooks`.
+ * `Check for updates` — the ONE check for a newer version of the APP, asked
+ * from the Settings page (`./settings-service.ts`). The Claude Code notice
+ * offered it too until Quality Q18; it answered about the wrong program. The
+ * words and the answers are `./update-model.ts`'s; the caller paints its own
+ * answer line through `CheckHooks`.
  *
- * At most one check is out at a time, whoever asked: a second press anywhere
- * while one runs is a no-op, never a second question to the release page.
- * Every button that offers it is handed to `watchCheckButton`, so ALL of them
- * say `Checking…` and stop taking clicks while the one check runs.
+ * The button says `Checking…` and takes no click while the check runs, so
+ * there is never a second question to the release page.
  */
 import * as api from '../api.ts';
 import { log } from '../log.ts';
 import { logCaught } from '../log-caught.ts';
-import * as st from '../state.ts';
-import { applyRuntime } from './update.ts';
+import { readRuntime } from './runtime-poll.ts';
 import { CHECK_BUSY, CHECK_FAILED, CHECK_LABEL, checkAnswer } from './update-model.ts';
 
 /** How a caller shows the check it started. */
@@ -27,38 +24,15 @@ export interface CheckHooks {
   applied?(): void;
 }
 
-/** True while a check is out. One owner: this module. */
-let checking = false;
-
-/** Every button that offers the check (`watchCheckButton`). */
-const buttons: HTMLButtonElement[] = [];
-
-/** Paint `btn` from the shared busy state, now and whenever the check starts or ends. */
-export function watchCheckButton(btn: HTMLButtonElement): void {
-  buttons.push(btn);
-  paintButtons();
-}
-
-function setChecking(busy: boolean): void {
-  checking = busy;
-  paintButtons();
-}
-
-function paintButtons(): void {
-  for (const b of buttons) {
-    b.disabled = checking;
-    b.textContent = checking ? CHECK_BUSY : CHECK_LABEL;
-  }
-}
-
 /**
  * Ask the backend to check NOW (Nocturne B6, D4). The answer lands through the
  * hooks, and then the app re-reads the runtime the ONE way it always does, so
  * the pill and the toast learn the same news through the same path.
  */
-export async function runUpdateCheck(hooks: CheckHooks): Promise<void> {
-  if (checking) return;
-  setChecking(true);
+export async function runUpdateCheck(btn: HTMLButtonElement, hooks: CheckHooks): Promise<void> {
+  if (btn.disabled) return;
+  btn.disabled = true;
+  btn.textContent = CHECK_BUSY;
   hooks.begin();
   let answered = false;
   try {
@@ -71,14 +45,14 @@ export async function runUpdateCheck(hooks: CheckHooks): Promise<void> {
     hooks.answer(CHECK_FAILED, false);
     log.warn('the update check did not answer');
   } finally {
-    setChecking(false);
+    btn.disabled = false;
+    btn.textContent = CHECK_LABEL;
   }
   if (!answered) return;
   // The pill, the toast and every page read one state; nothing here writes
   // it, and a failed re-read simply leaves the last known runtime.
   try {
-    st.setRuntime(await api.getRuntime());
-    applyRuntime();
+    await readRuntime();
     hooks.applied?.();
   } catch (err) {
     logCaught('update check', err);

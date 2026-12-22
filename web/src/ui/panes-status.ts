@@ -17,6 +17,7 @@ import { log } from '../log.ts';
 import { logCaught } from '../log-caught.ts';
 import { el, button, armButton } from './util.ts';
 import { scheduleHistoryRefresh } from './history.ts';
+import { createSession, resumeHistory } from './session-start.ts';
 import { flash } from './statusline.ts';
 import { getBehaviour } from './prefs-model.ts';
 import { paneStatusItems } from './pane-status-model.ts';
@@ -29,7 +30,6 @@ import { toolIconFor } from './launch-args.ts';
 import { toolIcon } from './icons-tools.ts';
 import {
   renderedCount,
-  renderedViewId,
   requestTerminalFocus,
   type SessionPayload,
   type Slot,
@@ -182,7 +182,7 @@ function updateNote(s: Slot, pay: SessionPayload): void {
     s.note.hidden = false;
     s.note.className = `pane-note ${pay.exitCode === 0 ? 'is-exit' : 'is-exit-err'}`;
     const relaunchBtn = button('pane-note-btn is-primary', 'Start it again', () =>
-      void relaunch(s, pay),
+      void relaunch(pay),
     );
     const delBtn = button('pane-note-btn', 'End session');
     // The shared arming primitive with ONE extra question asked at click
@@ -220,12 +220,10 @@ function updateNote(s: Slot, pay: SessionPayload): void {
  * would find no entry, fall back to the create path, and silently FORK the
  * conversation onto a new pinned id. A failing fetch keeps today's behaviour.
  */
-async function relaunch(s: Slot, pay: SessionPayload): Promise<void> {
+async function relaunch(pay: SessionPayload): Promise<void> {
   const oldId = pay.id;
   const info = st.state.sessions.get(oldId);
   if (info === undefined) return;
-  const viewId = renderedViewId; // Captured: the user may switch tabs mid-await.
-  const index = s.index;
   let history = st.state.history;
   try {
     history = await api.getHistory();
@@ -244,19 +242,29 @@ async function relaunch(s: Slot, pay: SessionPayload): Promise<void> {
     cols: info.cols,
     rows: info.rows,
   };
+  // A Claude session may wait for an install (Q18), and the user can end this
+  // one meanwhile: then there is nothing left to start again.
+  const opts = { key: `again ${oldId}`, wanted: (): boolean => st.state.sessions.has(oldId) };
   try {
-    const created =
+    const started =
       entry !== undefined
-        ? await api.resumeHistory(entry.id, { cols: info.cols, rows: info.rows })
-        : await api.createSession(req);
+        ? await resumeHistory(entry, { cols: info.cols, rows: info.rows }, opts)
+        : await createSession(req, opts);
+    if (started === null) return;
+    const created = started.value;
     log.info(
       `relaunch ok: old=${oldId} new=${created.id} via=${entry !== undefined ? 'history entry ' + entry.id : 'fresh session'}`,
     );
     st.upsertSession(created);
-    st.replaceSessionInView(viewId, index, created.id);
-    if (st.state.activeViewId === viewId) {
-      st.focusPane(index);
-      requestTerminalFocus();
+    // Looked up now, not at the click: the pane may have moved during a wait.
+    const view = st.viewOfSession(oldId);
+    if (view !== undefined) {
+      const index = view.slots.findIndex((x) => x.kind === 'session' && x.id === oldId);
+      st.replaceSessionInView(view.id, index, created.id);
+      if (st.state.activeViewId === view.id && !started.movedOn) {
+        st.focusPane(index);
+        requestTerminalFocus();
+      }
     }
   } catch (err) {
     log.warn(`relaunch failed: old=${oldId} ${err instanceof Error ? err.message : String(err)}`);

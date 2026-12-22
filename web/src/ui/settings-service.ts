@@ -1,7 +1,9 @@
 /**
  * The Settings panel's Background service page: the version, uptime and
- * Claude Code readouts (D6), `Check for updates` with the answer it earns
- * (Nocturne B6, D4; the check is `./update-check.ts`, shared since D6),
+ * Claude Code readouts (D6; with `Install` beside the last one while a newer
+ * Claude Code is out and the app may install it, Quality Q18),
+ * `Check for updates` with the answer it earns (Nocturne B6, D4; the check is
+ * `./update-check.ts`),
  * and `Restart service` / `Update`, which only open the restart question the
  * update module asks in its own words.
  *
@@ -12,8 +14,10 @@
 import * as st from '../state.ts';
 import { el, button } from './util.ts';
 import { openRestartConfirm, runtimeFacts } from './update.ts';
-import { CHECK_LABEL } from './update-model.ts';
-import { runUpdateCheck, watchCheckButton, type CheckHooks } from './update-check.ts';
+import { CHECK_LABEL, JUST_STARTED } from './update-model.ts';
+import { installClaude } from './claude-install.ts';
+import { INSTALL_LABEL, canInstallClaude } from './claude-notice-model.ts';
+import { runUpdateCheck, type CheckHooks } from './update-check.ts';
 // theme-model.ts only: the clamp that reads a prefs bag's `theme`. ui/theme.ts
 // itself arrives as a dep (see SettingsDeps.theme).
 
@@ -41,26 +45,35 @@ export function createServicePage(
   const servicePage = newPage(
     'service',
     'Background service',
-    'Your sessions run in a service that keeps going while this window is open. Restarting it picks up a new version of the app. Every running session closes, but stays in history.',
+    'Your sessions run in a service that keeps going while this window is open. Restarting it picks up a new version of the app. Sessions stay open.',
   );
   const card = el('div', 'sg-svc');
   const facts = el('div', 'sg-svcfacts');
   const factVer = el('span', 'sg-svcver');
   const factUp = el('span', 'sg-svcup');
-  // D6: which Claude Code the sessions launch, against the range this app was
-  // tested with. Absent, not blank, while there is nothing honest to say.
+  // D6: which Claude Code the sessions launch, and since Q18 which one is out.
+  // Absent, not blank, while there is nothing honest to say. `Install` is the
+  // way back to an offer that was put away on the card.
+  const claudeRow = el('div', 'sg-svcclauderow');
   const factClaude = el('span', 'sg-svcclaude');
-  factClaude.hidden = true;
-  facts.append(factVer, factUp, factClaude);
+  const installBtn = button('sg-svcinstall', INSTALL_LABEL, () => {
+    sayAnswer(null);
+    void installClaude().then((failed) => {
+      if (failed !== null) sayAnswer(failed);
+    });
+  });
+  installBtn.setAttribute('aria-label', 'Install the latest Claude Code');
+  claudeRow.append(factClaude, installBtn);
+  claudeRow.hidden = true;
+  facts.append(factVer, factUp, claudeRow);
   // Only an installed app can be updated by downloading one; a developer clone
   // updates with the tools it was cloned with, and asking a release page about
   // it would be a question that does not apply to it.
   const checkBtn = button('sg-link', CHECK_LABEL, () => {
-    void runUpdateCheck(checkHooks);
+    void runUpdateCheck(checkBtn, checkHooks);
   });
-  checkBtn.title = 'asks now whether a newer version exists';
+  checkBtn.title = 'asks now whether a newer version of this app exists';
   checkBtn.hidden = true;
-  watchCheckButton(checkBtn);
   const restartBtn = button('sg-outbtn', 'Restart service', () => openRestartConfirm('settings'));
   restartBtn.setAttribute('aria-haspopup', 'dialog');
   card.append(facts, checkBtn, restartBtn);
@@ -88,9 +101,13 @@ export function createServicePage(
   function renderBackend(): void {
     const f = runtimeFacts();
     factVer.textContent = `Version ${f.version}`;
-    factUp.textContent = `Running for ${f.runningFor}`;
+    factUp.textContent = f.runningFor === JUST_STARTED ? 'Started just now' : `Running for ${f.runningFor}`;
     factClaude.textContent = f.claude ?? '';
-    factClaude.hidden = f.claude === null;
+    claudeRow.hidden = f.claude === null;
+    const held = document.activeElement === installBtn;
+    installBtn.hidden = !canInstallClaude(st.state.claude);
+    // The install began: the keyboard stays in the dialog.
+    if (held && installBtn.hidden) restartBtn.focus();
     checkBtn.hidden = !st.state.installed;
   }
 

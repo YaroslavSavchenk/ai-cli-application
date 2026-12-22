@@ -12,7 +12,8 @@
  * while it does. So the rows are built by the real module and the buttons are
  * really clicked; only the four impure imports are stubbed
  * (`../api.ts`, `../log.ts`, `./panes.ts`, `./statusline.ts`), for sessions.ts
- * AND for `./history.ts`, which it renders through. `../state.ts`, `./util.ts`
+ * for `./history.ts`, which it renders through, and for the start door
+ * `./session-start.ts` (Q18; its runtime answer is always fresh here). `../state.ts`, `./util.ts`
  * (incl. the shared `ArmedSet`) and `./launch-args.ts` are the real modules.
  *
  * NOT claimed (browser, `.claude/skills/verify-terminal/SKILL.md`): layout,
@@ -73,13 +74,16 @@ const STUB_SRC: Record<string, string> = {
   statusline: `
     const H = globalThis.__sessHarness;
     export function flash(msg) { H.flashes.push(msg); }`,
+  'runtime-poll': `
+    export async function readRuntime() {}
+    export function runtimeAge() { return { ms: 0, asks: 0 }; }`,
 };
 
 registerHooks({
   resolve(specifier, context, nextResolve) {
     const parent = context.parentURL ?? '';
-    if (parent.endsWith('/web/src/ui/sessions.ts') || parent.endsWith('/web/src/ui/history.ts')) {
-      const m = /^(?:\.\.\/(api|log)|\.\/(panes|statusline))\.ts$/.exec(specifier);
+    if (/\/web\/src\/ui\/(?:sessions|history|session-start)\.ts$/.test(parent)) {
+      const m = /^(?:\.\.\/(api|log)|\.\/(panes|statusline|runtime-poll))\.ts$/.exec(specifier);
       const name = m?.[1] ?? m?.[2];
       if (name !== undefined) return { url: `sess-stub:${name}`, shortCircuit: true };
     }

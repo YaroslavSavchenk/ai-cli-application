@@ -1,8 +1,8 @@
 /**
  * The app's own /api routes: runtime status, the manual restart, the in-app
- * update (install, progress, check now), client log shipping, UI prefs, the
- * launchable-tools probe and the stored API keys — with the limits and
- * constant sentences those routes own.
+ * update (install, progress, check now), the Claude Code update, client log
+ * shipping, UI prefs, the launchable-tools probe and the stored API keys —
+ * with the limits and constant sentences those routes own.
  *
  * Split from server/api.ts (O8, 2026-09-23): a pure move, behaviour and
  * error sentences unchanged. Siblings: server/api.ts (dispatcher, gates,
@@ -23,6 +23,7 @@ import { CLAUDE_SUPPORTED, CLAUDE_VERSION_SHAPE } from '../shared/claude-compat.
 import { ptyEnv } from './sessions.ts';
 import { KEY_NOT_SHAPED, KEY_UNKNOWN_TOOL } from './keys.ts';
 import { UPDATE_BLOCKS_RESTART, UPDATE_NOT_AVAILABLE } from './update-install.ts';
+import { CLAUDE_UPDATE_CURRENT, CLAUDE_UPDATE_OFF, CLAUDE_UPDATE_RUNNING } from './claude-update.ts';
 import { isJsonContentType } from './config.ts';
 import { scoped } from './config-log.ts';
 import { plainObject } from './sanitise.ts';
@@ -132,7 +133,7 @@ async function readRestartRequest(req: IncomingMessage, res: ServerResponse): Pr
   return end === true;
 }
 
-/** GET /api/runtime, POST /api/restart, /api/update*, /api/client-log, /api/prefs, /api/tools, /api/keys*. */
+/** GET /api/runtime, POST /api/restart, /api/update*, /api/claude/update, /api/client-log, /api/prefs, /api/tools, /api/keys*. */
 export async function appRoutes(
   ctx: ApiContext,
   method: string,
@@ -166,6 +167,7 @@ export async function appRoutes(
           compat: 'unknown',
           min: CLAUDE_SUPPORTED.min,
           testedUpTo: CLAUDE_SUPPORTED.testedUpTo,
+          update: { state: 'off', latest: null, error: null },
         },
         // Nocturne D9 P3: which pty-host holds the sessions, for diagnosis.
         ptyHost: deps.ptyHost?.() ?? null,
@@ -310,6 +312,27 @@ export async function appRoutes(
     // shared/protocol.ts (or null), never text from the GitHub payload.
     responseNote.set(res, status.reason ?? UPDATE_UP_TO_DATE);
     sendJson(res, 200, status);
+    return;
+  }
+
+  // --- Update Claude Code (Quality Q18) ------------------------------------
+  //
+  // The button when a newer Claude Code came out while the app is open, and
+  // `Try again` after a failed install. Same gate as every other /api route,
+  // and NO BODY IS READ: which version is installed is not the caller's to say.
+  // The progress is GET /api/runtime's `claude.update`.
+  if (pathname === '/api/claude/update') {
+    if (method !== 'POST') {
+      sendError(res, 405, 'method not allowed');
+      return;
+    }
+    const outcome = deps.claudeUpdate?.() ?? 'off';
+    if (outcome === 'started') {
+      sendJson(res, 202, {});
+      return;
+    }
+    if (outcome === 'off') sendError(res, 503, CLAUDE_UPDATE_OFF);
+    else sendError(res, 409, outcome === 'running' ? CLAUDE_UPDATE_RUNNING : CLAUDE_UPDATE_CURRENT);
     return;
   }
 

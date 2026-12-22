@@ -42,6 +42,12 @@ path):
 - `update-check.json` — the in-app update check's cache (installed app only;
   mode 0600, atomic): the ETag and the release descriptor GitHub last
   answered, never the verdict, so an unchanged release costs no quota
+- `claude-install.json` — the Claude Code installer that is running right now
+  (mode 0600, atomic): its pid, start time, kernel boot id and the version it
+  installs. The installer outlives a backend that stops or restarts, and the
+  next one finds it here instead of starting a second. Gone when it ends. The
+  command it runs, `claude install latest`, also saves `latest` as Claude Code's
+  own update channel, in `~/.claude/settings.json`
 - `session-settings/` — one Claude Code settings file per session (directory
   mode 0700), holding only the status-line command the session is launched
   with; emptied at boot except the files of the sessions a pty-host still holds

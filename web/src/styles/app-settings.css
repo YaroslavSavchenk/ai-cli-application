@@ -366,6 +366,7 @@
   color: var(--color-text);
 }
 
+.sg-svcinstall,
 .sg-link {
   flex: none;
   padding: 0;
@@ -377,6 +378,7 @@
   text-underline-offset: 2px;
 }
 
+.sg-svcinstall:hover,
 .sg-link:hover {
   color: var(--color-text);
 }
@@ -611,9 +613,21 @@
   color: var(--color-neutral-500);
 }
 
-/* which Claude Code the sessions launch (D6): the uptime's quiet voice — a
-   fact read once, not an alarm; the out-of-range notice is the loud half.
-   An unparsed probe answer is raw text, so it may break anywhere. */
+/* which Claude Code the sessions launch (D6), with `Install` right after it
+   while a newer one is out (Q18): the uptime's quiet voice — a fact read once,
+   not an alarm; the card in the corner is the loud half. An unparsed probe
+   answer is raw text, so it may break anywhere. */
+.sg-svcclauderow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 var(--space-3);
+}
+
+.sg-svcinstall {
+  font-size: 12px;
+}
+
 .sg-svcclaude {
   font-size: 12px;
   color: var(--color-neutral-500);

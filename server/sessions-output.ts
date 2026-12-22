@@ -92,12 +92,16 @@ const ESCAPE_SEQUENCE =
  * such line. Also the raw-text path of the `claude --version` probe.
  */
 export function firstOutputLine(output: string, max: number): string {
+  return (outputLines(output)[0] ?? '').slice(0, max);
+}
+
+/** Every non-empty line of program output, cleaned as `firstOutputLine` says. */
+export function outputLines(output: string): string[] {
   const plain = stripBidi(output.replace(ESCAPE_SEQUENCE, ''));
-  for (const line of plain.split(/\r\n|\r|\n/)) {
-    const text = clean(line, max);
-    if (text !== '') return text;
-  }
-  return '';
+  return plain
+    .split(/\r\n|\r|\n/)
+    .map((line) => clean(line, Infinity))
+    .filter((line) => line !== '');
 }
 
 /**

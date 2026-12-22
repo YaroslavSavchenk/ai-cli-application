@@ -1,51 +1,50 @@
 /**
- * Nocturne D6 — the Claude Code notice in the DOM (`web/src/ui/claude-notice.ts`)
- * against the REAL update toast (`web/src/ui/update.ts`) and the REAL shared
- * check (`web/src/ui/update-check.ts`); `.claude/plans/nocturne/PLAN-D6.md` §
- * What the user gets, § Defaults "Notice placement".
+ * Nocturne D6 and Quality Q18 — the Claude Code card in the DOM
+ * (`web/src/ui/claude-notice.ts`) against the REAL update toast
+ * (`web/src/ui/update.ts`), the REAL start door (`web/src/ui/session-start.ts`)
+ * and the REAL install request (`web/src/ui/claude-install.ts`).
  *
- * Pinned here: both sentences byte-exact on the card; Hide (and ×) writes
- * `claudeNoticeHidden = version` through `api.updatePrefs`; `Check for
- * updates` runs the one shared check (the backend is asked, the runtime is
- * re-read, the answer lands on the card); the two cards share one stack with
- * the update toast first; an early exit of a session created after the page
- * loaded drops the hidden value with one `updatePrefs` and the notice comes
- * back, while an attach replay (reload, reconnect) does not; `Check for
- * updates` is absent on a non-installed app; every watched check button shows
- * the one check's busy state. The rules are
- * `tests/ui/ui-claude-notice-model.test.ts`.
+ * Pinned here: the two cards share one stack, the update toast first; Install
+ * and Try again ask the backend and re-read the runtime; × and Later put a
+ * message away for this page, Hide on "too old" writes
+ * `claudeNoticeHidden = version`; the confirmation goes away by itself, but
+ * not from under the keyboard; a waiting launch puts Start now and Cancel on
+ * the card; the keyboard goes back to the pane; an unchanged poll does not
+ * write the card again (a live region would say it again); an early exit
+ * brings a hidden "too old" back, an attach replay does not. The sentences and
+ * which message wins are `tests/ui/ui-claude-notice-model.test.ts`.
  *
  * `../api.ts`, `../state.ts`, `../log.ts`, `./panes.ts` (it reaches
- * @xterm/xterm) and `./releases.ts` are stubbed for the three modules under
- * test; everything else they import is real.
+ * @xterm/xterm) and `./releases.ts` are stubbed for the modules under test;
+ * everything else they import is real.
  *
  * NOT claimed: real browser layout of the stack (card order on screen, the
- * left-rule hue, focus rings) — the fake DOM has no layout or CSS; a real
- * backend's /api/runtime, /api/prefs or update check (api.ts is stubbed; the
- * server half is tests/server/claude-version-route.test.ts); a real reload's
- * `performance.timeOrigin`. Checked by `.claude/skills/verify-terminal/SKILL.md`
- * and the user's DEV check (PLAN-D6.md § Final gate).
+ * left-rule hue, the spinner, focus rings) — the fake DOM has no layout or
+ * CSS; a real backend's /api/runtime, /api/prefs or /api/claude/update; a real
+ * reload's `performance.timeOrigin`.
  */
-import { test } from 'node:test';
+import { beforeEach, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { registerHooks } from 'node:module';
 import type { ClaudeStatus } from '../../shared/protocol-runtime.ts';
 import type { UiPrefs, UpdateStatus } from '../../shared/protocol.ts';
-import { byClass, installDom, type FakeElement } from '../helpers/fake-dom.ts';
-import { drainMicrotasks, readSources } from '../helpers/helpers.ts';
+import { buttonByLabel, byClass, installDom, type FakeElement } from '../helpers/fake-dom.ts';
+import { drainMicrotasks } from '../helpers/helpers.ts';
 
 const dom = installDom();
 
 interface Harness {
   update: UpdateStatus | null;
   claude: ClaudeStatus | null;
-  /** What GET /api/runtime answers after a check. */
+  /** What GET /api/runtime answers after an install was asked for. */
   runtime: { update: UpdateStatus | null; claude: ClaudeStatus | null };
   writes: { patch: UiPrefs; drop: readonly string[] }[];
-  checkCalls: number;
+  /** POST /api/claude/update: how often, and the status it refuses with (0 = 202). */
+  installCalls: number;
+  installStatus: number;
+  posts: number;
+  sessions: Map<string, { status: string; command: string }>;
   runtimeCalls: number;
-  /** Resolves the in-flight check when set. */
-  gate: Promise<void> | null;
   subscribers: ((kind: string) => void)[];
   refocus: number;
   installed: boolean;
@@ -56,9 +55,11 @@ const H: Harness = {
   claude: null,
   runtime: { update: null, claude: null },
   writes: [],
-  checkCalls: 0,
+  installCalls: 0,
+  installStatus: 0,
+  posts: 0,
+  sessions: new Map(),
   runtimeCalls: 0,
-  gate: null,
   subscribers: [],
   refocus: 0,
   installed: true,
@@ -73,16 +74,17 @@ const STUB_SRC: Record<string, string> = {
     export async function startUpdate() { return { status: 503, body: {} }; }
     export async function updateStatus() { return { status: 404, body: {} }; }
     export async function updatePrefs(patch, drop = []) { H.writes.push({ patch, drop }); }
-    export async function checkForUpdates() {
-      H.checkCalls += 1;
-      if (H.gate !== null) await H.gate;
-      return { available: false, reason: null };
+    export class ApiError extends Error { constructor(status) { super('HTTP ' + status); this.status = status; } }
+    export async function installClaude() {
+      H.installCalls += 1;
+      if (H.installStatus !== 0) throw new ApiError(H.installStatus);
     }
+    export async function createSession() { H.posts += 1; return { id: 'new' }; }
     export async function getRuntime() { H.runtimeCalls += 1; return H.runtime; }`,
   state: `
     const H = globalThis.__cnHarness;
     export const state = {
-      sessions: new Map(),
+      get sessions() { return H.sessions; },
       projects: [],
       get update() { return H.update; },
       get claude() { return H.claude; },
@@ -107,7 +109,7 @@ const STUB_SRC: Record<string, string> = {
 
 registerHooks({
   resolve(specifier, context, nextResolve) {
-    if (/\/web\/src\/ui\/(?:update|update-check|claude-notice)\.ts$/.test(context.parentURL ?? '')) {
+    if (/\/web\/src\/ui\/(?:update|claude-notice|claude-install|runtime-poll|session-start)\.ts$/.test(context.parentURL ?? '')) {
       const m = /^\.\.?\/(api|state|log|panes|releases)\.ts$/.exec(specifier);
       if (m !== null) return { url: `cn-stub:${m[1] as string}`, shortCircuit: true };
     }
@@ -122,7 +124,7 @@ registerHooks({
 });
 
 interface UpdateModule {
-  initUpdate(modalHost: unknown): { pill: unknown; toasts: FakeElement };
+  initUpdate(modalHost: unknown, waiting: () => number): { pill: unknown; toasts: FakeElement };
   applyRuntime(): void;
   runtimeFacts(): { runningFor: string; version: string; claude: string | null };
 }
@@ -130,28 +132,34 @@ interface NoticeModule {
   initClaudeNotice(stack: unknown, prefs: UiPrefs | undefined, refocus: () => void): void;
   noteEarlyExit(sessionId: string, createdAt: string): void;
 }
-interface CheckModule {
-  watchCheckButton(btn: unknown): void;
+interface StartModule {
+  createSession(req: unknown, opts: { key: string }): Promise<{ movedOn: boolean } | null>;
+  waitingSessions(): number;
 }
 
 // Computed specifiers: the typechecker must not walk the browser import graph
 // under the server tsconfig (web/tsconfig.json owns that).
 const UP = (await import(new URL('../../web/src/ui/update.ts', import.meta.url).href)) as UpdateModule;
 const CN = (await import(new URL('../../web/src/ui/claude-notice.ts', import.meta.url).href)) as NoticeModule;
-const UC = (await import(new URL('../../web/src/ui/update-check.ts', import.meta.url).href)) as CheckModule;
+const SS = (await import(new URL('../../web/src/ui/session-start.ts', import.meta.url).href)) as StartModule;
 
 /** A `createdAt` this many ms after (or, negative, before) the page loaded. */
 const born = (ms: number): string => new Date(performance.timeOrigin + ms).toISOString();
 
-const RANGE = { min: '2.1.263', testedUpTo: '2.1.325' };
-const NEWER = 'This app was tested up to Claude Code 2.1.325. You have 2.1.400. If launches fail, check for an app update.';
-const OLDER = 'Claude Code 2.1.250 is older than this app needs (2.1.263). Update Claude Code.';
+const LATEST = '2.1.356';
+const claude = (
+  state: ClaudeStatus['update']['state'],
+  over: Partial<ClaudeStatus> & { latest?: string; error?: string } = {},
+): ClaudeStatus => {
+  const { latest = LATEST, error = null, ...rest } = over;
+  return { version: '2.1.325', compat: 'ok', min: '2.1.263', testedUpTo: '2.1.325', ...rest, update: { state, latest, error } };
+};
+const OLD = { version: '2.1.250', compat: 'older' } as const;
 
 const modalHost = dom.doc.createElement('div');
 dom.body.append(modalHost);
-const { toasts } = UP.initUpdate(modalHost);
-// The boot bag hid an OLDER version than the one now installed.
-CN.initClaudeNotice(toasts, { claudeNoticeHidden: '2.1.399' }, () => {
+const { toasts } = UP.initUpdate(modalHost, () => 0);
+CN.initClaudeNotice(toasts, { claudeNoticeHidden: '2.1.249' }, () => {
   H.refocus += 1;
 });
 
@@ -161,216 +169,231 @@ const card = toasts.children[1] as FakeElement;
 /** A runtime answer landing: state set, then the `conn` notification setRuntime() sends. */
 function land(claude: ClaudeStatus | null, update: UpdateStatus | null = H.update): void {
   H.claude = claude;
+  H.runtime = { update, claude };
   H.update = update;
   UP.applyRuntime();
   for (const fn of H.subscribers) fn('conn');
 }
 
-const settle = (): Promise<void> => drainMicrotasks(8);
-
-const btn = (root: FakeElement, label: string): FakeElement => {
-  const hit = [...byClass(root, 'btn-accent'), ...byClass(root, 'btn-quiet')].find((b) => b.textContent === label);
-  assert.ok(hit !== undefined, `no button labelled ${label}`);
-  return hit;
-};
+const settle = (): Promise<void> => drainMicrotasks(12);
 const text = (cls: string): string => (byClass(card, cls)[0] as FakeElement).textContent;
-const answerLine = (): FakeElement => byClass(card, 'ut-body')[1] as FakeElement;
+const x = (): FakeElement => byClass(card, 'ut-x')[0] as FakeElement;
+/** The buttons on screen, in order. */
+const offered = (): string[] =>
+  (byClass(card, 'ut-actions')[0] as FakeElement).children
+    .filter((c) => !(c as FakeElement).hidden)
+    .map((c) => c.textContent);
+
+beforeEach(async () => {
+  // Every test starts from a card with nothing to say and nothing put away.
+  H.installed = true;
+  H.installStatus = 0;
+  land(claude('installing', { latest: '0.0.1' }));
+  land(claude('current'));
+  x().click();
+  dom.win.timers.length = 0;
+  H.writes.length = 0;
+  H.sessions.clear();
+  dom.doc.activeElement = dom.body;
+  await settle();
+  assert.equal(card.hidden, true, 'reset');
+});
 
 // ---------------------------------------------------------------------------
 
-test('non-vacuity: one stack, the update toast first and the notice second, both hidden with nothing to say', () => {
+test('non-vacuity: one stack, the update toast first and the card second', () => {
   assert.equal(toasts.className, 'ut-stack');
   assert.equal(toasts.children.length, 2);
   assert.equal(updateToast.className, 'ut-toast');
-  assert.equal(card.className, 'ut-toast');
-  assert.equal(updateToast.hidden, true);
-  assert.equal(card.hidden, true, 'no runtime yet: no notice');
   assert.equal(card.getAttribute('role'), 'status');
-});
-
-test('newer: the card shows the spec’s sentence byte-exact, on the attention rule', () => {
-  land({ version: '2.1.400', compat: 'newer', ...RANGE });
+  land(claude('available'), { available: true, reason: 'a new version is installed' });
+  assert.equal(updateToast.hidden, false, 'both show at once');
   assert.equal(card.hidden, false);
-  assert.equal(text('ut-title'), 'Claude Code is newer than tested');
-  assert.equal(text('ut-body'), NEWER);
-  assert.equal(card.className, 'ut-toast', 'newer keeps the toast’s attention rule');
-  assert.equal(answerLine().hidden, true, 'no answer before a check');
-});
-
-test('ONE action plus the toast’s dismissal pair: × and Hide, then Check for updates', () => {
-  const accents = byClass(card, 'btn-accent').map((b) => b.textContent);
-  const quiet = byClass(card, 'btn-quiet').map((b) => b.textContent);
-  assert.deepEqual(accents, ['Check for updates'], 'exactly one action');
-  assert.deepEqual(quiet, ['Hide']);
-  const x = byClass(card, 'ut-x')[0] as FakeElement;
-  assert.equal(x.getAttribute('aria-label'), 'hide');
-  // Same order as the update toast's actions: the quiet one first.
-  const actions = byClass(card, 'ut-actions')[0] as FakeElement;
-  assert.deepEqual(
-    actions.children.map((c) => c.textContent),
-    ['Hide', 'Check for updates'],
-  );
-});
-
-test('both toasts at once: the update toast first, the notice stacked under it', () => {
-  land(H.claude, { available: true, reason: 'a new version is installed' });
-  assert.equal(updateToast.hidden, false, 'the update toast shows');
-  assert.equal(card.hidden, false, 'the notice still shows');
-  assert.equal(toasts.children.indexOf(updateToast), 0);
-  assert.equal(toasts.children.indexOf(card), 1);
-  land(H.claude, { available: false, reason: null });
+  land(claude('current'), { available: false, reason: null });
   assert.equal(updateToast.hidden, true);
 });
 
-test('Check for updates runs the shared check: the backend is asked, the runtime re-read, the answer lands', async () => {
-  let open: () => void = () => {};
-  H.gate = new Promise<void>((r) => {
-    open = r;
-  });
-  H.runtime = { update: { available: false, reason: null }, claude: H.claude };
-  const asked = H.checkCalls;
-  const reread = H.runtimeCalls;
-  // Another button offering the check (Settings' own, in the app).
-  const other = dom.doc.createElement('button') as FakeElement & { disabled: boolean };
-  UC.watchCheckButton(other);
-  assert.equal(other.textContent, 'Check for updates');
-  assert.equal(other.disabled, false);
-  const check = btn(card, 'Check for updates');
-  check.click();
-  assert.equal(H.checkCalls, asked + 1, 'the backend is the one that checks');
-  assert.equal(check.textContent, 'Checking…');
-  assert.equal(check.disabled, true);
-  assert.equal(other.textContent, 'Checking…', 'every button shows the one check busy');
-  assert.equal(other.disabled, true);
-  check.click();
-  open();
-  H.gate = null;
+test('available: Install asks the backend once, re-reads the runtime, and the card says it runs', async () => {
+  land(claude('available'));
+  assert.equal(text('ut-title'), 'Claude Code 2.1.356 is available');
+  assert.deepEqual(offered(), ['Later', 'Install'], 'quiet first, action last, as on the update toast');
+  assert.equal((byClass(card, 'ut-spin')[0] as FakeElement).hidden, true);
+  const { installCalls, runtimeCalls, refocus } = H;
+  const go = buttonByLabel(card, 'Install');
+  go.click();
+  go.click();
   await settle();
-  assert.equal(H.checkCalls, asked + 1, 'one question, however many clicks');
-  assert.equal(H.runtimeCalls, reread + 1, 'the runtime is re-read the one way');
-  assert.equal(answerLine().hidden, false);
-  assert.equal(answerLine().textContent, 'You have the newest version.');
-  assert.equal(check.textContent, 'Check for updates');
-  assert.equal(check.disabled, false);
-  assert.equal(other.textContent, 'Check for updates');
-  assert.equal(other.disabled, false);
+  assert.equal(H.installCalls, installCalls + 1, 'two presses, one install');
+  assert.equal(H.runtimeCalls, runtimeCalls + 1);
+  assert.ok(H.refocus > refocus, 'the keyboard goes back to the pane');
+  land(claude('installing'));
+  assert.equal(text('ut-title'), 'Claude Code 2.1.356 is being installed');
+  assert.equal((byClass(card, 'ut-spin')[0] as FakeElement).hidden, false);
+  assert.equal((byClass(card, 'ut-actions')[0] as FakeElement).hidden, true);
 });
 
-test('not installed: Check for updates is hidden, × and Hide remain; installed again shows it', () => {
-  H.installed = false;
-  land(H.claude);
-  assert.equal(card.hidden, false);
-  assert.equal(btn(card, 'Check for updates').hidden, true, 'a dev clone’s check would answer 503');
-  assert.equal(btn(card, 'Hide').hidden, false);
-  assert.equal((byClass(card, 'ut-x')[0] as FakeElement).hidden, false);
-  H.installed = true;
-  land(H.claude);
-  assert.equal(btn(card, 'Check for updates').hidden, false);
-});
-
-test('the notice and the Settings page call the SAME exported check, no copy', () => {
-  const src = readSources('web/src/ui/claude-notice.ts', 'web/src/ui/settings-service.ts');
-  assert.equal(src.split("import { runUpdateCheck").length - 1, 2, 'both import it');
-  assert.equal(src.split("from './update-check.ts';").length - 1, 2, 'from the one home');
-  assert.equal(/api\.checkForUpdates/.test(src), false, 'neither asks the backend itself');
-});
-
-test('Hide writes claudeNoticeHidden = the shown version, and the keyboard goes back to the pane', async () => {
-  H.writes.length = 0;
-  const focus = H.refocus;
-  btn(card, 'Hide').click();
+test('409 is an install that already runs, not a failure; any other refusal is said on the card', async () => {
+  land(claude('available'));
+  H.installStatus = 409;
+  buttonByLabel(card, 'Install').click();
   await settle();
+  assert.equal((byClass(card, 'ut-reason')[0] as FakeElement).hidden, true);
+  H.installStatus = 503;
+  buttonByLabel(card, 'Install').click();
+  await settle();
+  assert.equal(text('ut-reason'), 'The install could not be started. Try again.');
+  land(claude('installing'));
+  assert.equal((byClass(card, 'ut-reason')[0] as FakeElement).hidden, true, 'gone with the message it was about');
+});
+
+test('failed: the server’s line as text, and Try again installs', async () => {
+  land(claude('failed', { error: '<b>No space left</b>' }));
+  assert.equal(text('ut-reason'), '<b>No space left</b>');
+  assert.equal((byClass(card, 'ut-reason')[0] as FakeElement).children.length <= 1, true, 'never markup');
+  const { installCalls } = H;
+  buttonByLabel(card, 'Try again').click();
+  await settle();
+  assert.equal(H.installCalls, installCalls + 1);
+});
+
+test('done: names the version, mentions open sessions only when there are, and goes away by itself', () => {
+  H.sessions.set('s1', { status: 'running', command: 'claude' });
+  land(claude('installing'));
+  land(claude('current', { version: LATEST }));
+  assert.equal(text('ut-title'), 'Claude Code 2.1.356 is installed');
+  assert.equal(text('ut-body'), 'Open sessions keep the old version until you start them again.');
+  const timer = dom.win.timers[0];
+  assert.equal(timer?.ms, 8_000);
+  timer?.fn();
   assert.equal(card.hidden, true);
-  assert.deepEqual(H.writes, [{ patch: { claudeNoticeHidden: '2.1.400' }, drop: [] }]);
-  assert.equal(H.refocus, focus + 1);
-  // A poll repeating the same version keeps it hidden.
-  land({ version: '2.1.400', compat: 'newer', ...RANGE });
-  assert.equal(card.hidden, true, 'hidden until a different version is seen');
+
+  H.sessions.set('s1', { status: 'exited', command: 'claude' });
+  land(claude('installing'));
+  land(claude('current', { version: LATEST }));
+  assert.equal((byClass(card, 'ut-body')[0] as FakeElement).hidden, true, 'no open Claude session: nothing to add');
+  x().click();
+  assert.equal(card.hidden, true, '× works too');
 });
 
-test('a different version shows it again; × hides that one the same way', async () => {
-  land({ version: '2.1.401', compat: 'newer', ...RANGE });
+test('done does not disappear from under the keyboard', () => {
+  land(claude('installing'));
+  land(claude('current', { version: LATEST }));
+  x().focus();
+  dom.win.timers.shift()?.fn();
   assert.equal(card.hidden, false);
-  assert.equal(answerLine().hidden, true, 'the last answer was about the version before');
-  H.writes.length = 0;
-  (byClass(card, 'ut-x')[0] as FakeElement).click();
-  await settle();
+  dom.doc.activeElement = dom.body;
+  dom.win.timers.pop()?.fn();
   assert.equal(card.hidden, true);
-  assert.deepEqual(H.writes, [{ patch: { claudeNoticeHidden: '2.1.401' }, drop: [] }]);
 });
 
-test('an attach replay of a session created before the page loaded (a reload) does not bring it back', async () => {
+test('Later and × put one message away for this page; a newer version or a failure is a new message', () => {
+  land(claude('available'));
+  buttonByLabel(card, 'Later').click();
+  assert.equal(card.hidden, true);
+  assert.deepEqual(H.writes, [], 'nothing stored: the next start checks anyway');
+  land(claude('available'));
+  assert.equal(card.hidden, true, 'the same answer again');
+  land(claude('available', { latest: '2.1.357' }));
+  assert.equal(text('ut-title'), 'Claude Code 2.1.357 is available');
+  land(claude('installing'));
+  x().click();
+  assert.equal(card.hidden, true);
+  land(claude('failed', { error: 'x' }));
+  assert.equal(card.hidden, false);
+});
+
+test('a waiting launch: Start now starts it once and Cancel starts nothing, on a card that was put away too', async () => {
+  land(claude('installing'));
+  x().click();
+  assert.equal(card.hidden, true);
+  const { posts } = H;
+  let launch = SS.createSession({ command: 'claude' }, { key: 'a' });
+  await settle();
+  assert.equal(card.hidden, false, 'a launch waits on it now');
+  assert.equal(text('ut-body'), 'Your session starts when it is done.');
+  assert.deepEqual(offered(), ['Cancel', 'Start now']);
+  assert.equal(x().hidden, true, 'Cancel is what × would mean here');
+  buttonByLabel(card, 'Start now').click();
+  assert.equal((await launch)?.movedOn, false, 'the user asked for it now: it takes the keyboard');
+  land(claude('current', { version: LATEST }));
+  await settle();
+  assert.equal(H.posts, posts + 1, 'once, also after the install ends');
+
+  land(claude('installing'));
+  launch = SS.createSession({ command: 'claude' }, { key: 'b' });
+  await settle();
+  buttonByLabel(card, 'Cancel').click();
+  assert.equal(await launch, null);
+  assert.equal(H.posts, posts + 1);
+  assert.equal(SS.waitingSessions(), 0);
+});
+
+test('the keyboard goes back to the pane when the button it was on goes away by itself', async () => {
+  land(claude('installing'));
+  void SS.createSession({ command: 'claude' }, { key: 'c' });
+  await settle();
+  buttonByLabel(card, 'Start now').focus();
+  const { refocus } = H;
+  land(claude('current', { version: LATEST }));
+  assert.equal(H.refocus, refocus + 1);
+  await settle();
+});
+
+test('an unchanged answer does not write the card again', () => {
+  land(claude('installing'));
+  const before = (byClass(card, 'ut-title')[0] as FakeElement).children[0];
+  land(claude('installing'));
+  assert.equal((byClass(card, 'ut-title')[0] as FakeElement).children[0], before, 'a live region would say it twice');
+});
+
+// ---------------------------------------------------------------------------
+// "Too old" (D6)
+// ---------------------------------------------------------------------------
+
+test('too old: the danger rule, and Install only when the app can install a newer one', () => {
+  land(claude('off', OLD));
+  assert.equal(card.className, 'ut-toast is-danger');
+  assert.deepEqual(offered(), ['Hide'], 'no button that checks something else');
+  land(claude('available', OLD));
+  assert.deepEqual(offered(), ['Hide', 'Install']);
+  land(claude('available'));
+  assert.equal(card.className, 'ut-toast');
+});
+
+test('Hide writes claudeNoticeHidden = the shown version, and does not turn into the offer it already made', () => {
+  land(claude('available', OLD));
+  const { refocus } = H;
+  buttonByLabel(card, 'Hide').click();
+  assert.equal(card.hidden, true);
+  assert.deepEqual(H.writes, [{ patch: { claudeNoticeHidden: '2.1.250' }, drop: [] }]);
+  assert.equal(H.refocus, refocus + 1);
+  land(claude('off', { ...OLD, version: '2.1.251' }));
+  assert.equal(card.hidden, false, 'a different version shows again');
+});
+
+test('an early exit brings a hidden "too old" back with ONE write; a replay on attach or reconnect does not', async () => {
+  land(claude('off', OLD));
+  if (!card.hidden) buttonByLabel(card, 'Hide').click();
   H.writes.length = 0;
   CN.noteEarlyExit('s-old', born(-60_000));
   CN.noteEarlyExit('s-bad', 'not a date');
-  await settle();
   assert.deepEqual(H.writes, []);
-  assert.equal(card.hidden, true, 'still hidden');
-});
-
-test('a live early exit (created after load) drops the hidden value with ONE updatePrefs, and the notice comes back', async () => {
-  H.writes.length = 0;
+  assert.equal(card.hidden, true);
   CN.noteEarlyExit('s-live', born(1_000));
-  await settle();
   assert.deepEqual(H.writes, [{ patch: {}, drop: ['claudeNoticeHidden'] }]);
   assert.equal(card.hidden, false);
-  // Nothing hidden any more: a second early exit writes nothing.
-  CN.noteEarlyExit('s-live2', born(2_000));
-  await settle();
-  assert.equal(H.writes.length, 1);
-});
-
-test('a WS reconnect replaying that same live exit does not bring a re-hidden notice back', async () => {
-  btn(card, 'Hide').click();
-  await settle();
-  assert.equal(card.hidden, true);
+  buttonByLabel(card, 'Hide').click();
   H.writes.length = 0;
   CN.noteEarlyExit('s-live', born(1_000));
-  CN.noteEarlyExit('s-old', born(-60_000));
-  await settle();
-  assert.deepEqual(H.writes, []);
-  assert.equal(card.hidden, true);
-  // A NEW session dying live still counts.
-  CN.noteEarlyExit('s-live3', born(3_000));
-  await settle();
-  assert.deepEqual(H.writes, [{ patch: {}, drop: ['claudeNoticeHidden'] }]);
-  assert.equal(card.hidden, false);
-});
-
-test('an early exit with compat ok writes nothing', async () => {
-  land({ version: '2.1.325', compat: 'ok', ...RANGE });
-  assert.equal(card.hidden, true);
-  H.writes.length = 0;
-  // Hidden for some version, but the server says this one is fine.
-  land({ version: '2.1.402', compat: 'newer', ...RANGE });
-  btn(card, 'Hide').click();
-  land({ version: '2.1.325', compat: 'ok', ...RANGE });
-  H.writes.length = 0;
-  CN.noteEarlyExit('s-ok', born(4_000));
-  await settle();
-  assert.deepEqual(H.writes, []);
-});
-
-test('older: the sentence byte-exact, on the danger rule', () => {
-  land({ version: '2.1.250', compat: 'older', ...RANGE });
-  assert.equal(card.hidden, false);
-  assert.equal(text('ut-title'), 'Claude Code is too old');
-  assert.equal(text('ut-body'), OLDER);
-  assert.equal(card.className, 'ut-toast is-danger');
-});
-
-test('missing and unknown show no card', () => {
-  land({ version: null, compat: 'missing', ...RANGE });
-  assert.equal(card.hidden, true);
-  land({ version: 'garbage', compat: 'unknown', ...RANGE });
-  assert.equal(card.hidden, true);
+  assert.deepEqual(H.writes, [], 'the same exit, replayed after a reconnect');
+  land(claude('current'));
+  CN.noteEarlyExit('s-ok', born(2_000));
+  assert.deepEqual(H.writes, [], 'a version that is not too old has no notice to bring back');
 });
 
 test('runtimeFacts carries the Claude Code fact the Settings page prints', () => {
-  land({ version: '2.1.325', compat: 'ok', ...RANGE });
-  assert.equal(UP.runtimeFacts().claude, 'Claude Code 2.1.325 (tested up to 2.1.325)');
-  land({ version: null, compat: 'missing', ...RANGE });
+  land(claude('off'));
+  assert.equal(UP.runtimeFacts().claude, 'Claude Code 2.1.325 (latest is 2.1.356)');
+  land(claude('off', { version: null, compat: 'missing' }));
   assert.equal(UP.runtimeFacts().claude, 'Claude Code not found');
-  land({ version: null, compat: 'unknown', ...RANGE });
-  assert.equal(UP.runtimeFacts().claude, null);
 });

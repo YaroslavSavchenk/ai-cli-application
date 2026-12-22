@@ -65,6 +65,8 @@ import { infoIcon } from './icons.ts';
 import { toolIcon } from './icons-tools.ts';
 import { focusedPaneDims, requestTerminalFocus } from './panes.ts';
 import { openSettings } from './settings.ts';
+import { createSession } from './session-start.ts';
+import { flash } from './statusline.ts';
 import {
   AGENT_KINDS,
   PERMS,
@@ -739,6 +741,9 @@ export function initLaunchDialog(modalHost: HTMLElement): void {
     if (isAgentKind(kind)) applyToolVocab(kind);
   });
 
+  /** Numbers the launches: two that wait are two sessions, never one press twice. */
+  let launches = 0;
+
   async function launch(): Promise<void> {
     err.hidden = true;
     const projectId = projectSel.value;
@@ -780,29 +785,48 @@ export function initLaunchDialog(modalHost: HTMLElement): void {
     const shellTitle = projectId === '' ? (shellLabel(spawn.command) ?? '') : '';
     const sendTitle = title !== '' ? title : shellTitle;
     go.disabled = true;
+    // Q18: a Claude session may have to wait minutes for an install. The dialog
+    // closes then: the card in the corner says what is going on, and the rest
+    // of the app stays usable.
+    let waited = false;
+    const onWait = (): void => {
+      waited = true;
+      close();
+    };
     try {
       // A project when there is one; otherwise (Terminal only) the home folder,
       // which the server resolves and validates like any other cwd.
       const where = projectId !== '' ? { projectId } : { cwd: await homeCwd() };
-      const info = await api.createSession({
-        ...where,
-        command: spawn.command,
-        args: spawn.args,
-        ...(sendTitle !== '' ? { title: sendTitle } : {}),
-        cols: dims.cols,
-        rows: dims.rows,
-      });
+      const started = await createSession(
+        {
+          ...where,
+          command: spawn.command,
+          args: spawn.args,
+          ...(sendTitle !== '' ? { title: sendTitle } : {}),
+          cols: dims.cols,
+          rows: dims.rows,
+        },
+        { key: `new ${++launches}`, onWait },
+      );
+      if (started === null) return; // cancelled on the card
+      const info = started.value;
       log.info(
         `launch ok: session=${info.id} name=${title !== '' ? 'given' : shellTitle !== '' ? 'shell' : 'project default'}`,
       );
       st.upsertSession(info); // gives the session its own (new) tab
+      if (started.movedOn) {
+        flash('Your new session has started in its own tab.');
+        return;
+      }
       st.focusSession(info.id); // ... and makes that tab active + focused
-      close();
+      if (!waited) close(); // after a wait the open dialog is another one
       requestTerminalFocus();
     } catch (e) {
       log.warn(`launch failed: ${e instanceof Error ? e.message : String(e)}`);
       logCaught('launch', e);
-      showErr(e instanceof Error ? e.message : String(e));
+      const msg = e instanceof Error ? e.message : String(e);
+      if (waited) flash(`Could not start the session: ${msg}`);
+      else showErr(msg);
     } finally {
       syncLaunchable();
     }

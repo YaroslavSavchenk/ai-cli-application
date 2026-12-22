@@ -20,7 +20,7 @@
  */
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdir, readFile, rm, utimes, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rename, rm, utimes, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import {
   ClaudeVersionWatch,
@@ -29,7 +29,7 @@ import {
 } from '../../server/claude-version.ts';
 import { runCapture } from '../../server/config.ts';
 import { cachedProbe } from '../../server/tools.ts';
-import { makeTempDir, readSource, removeTempDir, waitUntil } from '../helpers/helpers.ts';
+import { makeTempDir, readSource, removeTempDir, sleep, waitUntil } from '../helpers/helpers.ts';
 import { CLAUDE_DOUBLE_VERSION } from '../helpers/history-fixture.ts';
 
 let root: string;
@@ -354,4 +354,56 @@ test('ClaudeVersionWatch: a probe still out when stop() runs never writes its an
   watch.stop();
   await started;
   assert.deepEqual(watch.status(), { version: null, compat: 'unknown', min: '2.1.263', testedUpTo: '2.1.325' });
+});
+
+test('only a version that is too old is a warning: a newer one than tested is the normal state (Q18)', async () => {
+  for (const [version, level] of [
+    ['2.1.250', 'warn'],
+    ['2.1.325', 'info'],
+    ['2.1.400', 'info'],
+  ] as const) {
+    const dir = await binWith(`level-${version}`, `#!/bin/sh\nprintf '${version}\\n'\n`);
+    const { lines, log } = capture();
+    await probeClaudeVersion({ env: { PATH: dir }, log });
+    assert.ok(lines[0]?.startsWith(`${level} Claude Code ${version} (`), lines.join('\n'));
+    assert.equal(lines.length, 1);
+  }
+});
+
+test('reprobe answers at once inside the window, and replaces the re-probe that was scheduled', async () => {
+  const calls = join(root, 'reprobe-calls');
+  const script = (version: string): string => `#!/bin/sh\necho x >> "${calls}"\nprintf '${version}\\n'\n`;
+  const dir = await binWith('watch-reprobe', script('2.1.280'));
+  const { lines, log } = capture();
+  const watch = new ClaudeVersionWatch({ env: () => ({ PATH: dir }), log, reprobeMinMs: 200 });
+  await watch.start();
+  await upgrade(dir, script('2.1.400'));
+  await watch.binaryChanged();
+  assert.ok(lines.some((l) => l.includes('probing its version again in ')), lines.join('\n'));
+  await watch.reprobe();
+  assert.equal(watch.version(), '2.1.400');
+  // Longer than the window: a scheduled probe would have run by now.
+  await sleep(400);
+  assert.equal(await readFile(calls, 'utf8'), 'x\nx\n', 'one probe per binary');
+  watch.stop();
+});
+
+test('reprobe while a probe is out: that one is enough for the same binary, and another follows for a new one', async () => {
+  const calls = join(root, 'inflight-calls');
+  const slow = (version: string): string =>
+    `#!/bin/sh\necho x >> "${calls}"\n/bin/sleep 0.3\nprintf '${version}\\n'\n`;
+  const dir = await binWith('watch-inflight', slow('2.1.280'));
+  const { log } = capture();
+  const watch = new ClaudeVersionWatch({ env: () => ({ PATH: dir }), log });
+  await Promise.all([watch.start(), watch.reprobe()]);
+  assert.equal(await readFile(calls, 'utf8'), 'x\n', 'the same binary: one probe');
+
+  const out = watch.reprobe();
+  await waitUntil(async () => ((await readFile(calls, 'utf8')) === 'x\nx\n' ? true : undefined), 'the probe to be out');
+  // Replaced by rename, as an install does: the running script is untouched.
+  await writeFile(join(dir, 'next'), slow('2.1.400'), { mode: 0o755 });
+  await rename(join(dir, 'next'), join(dir, 'claude'));
+  await Promise.all([out, watch.reprobe()]);
+  assert.equal(watch.version(), '2.1.400', 'the answer is about the binary that is there now');
+  watch.stop();
 });

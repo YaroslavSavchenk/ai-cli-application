@@ -371,6 +371,15 @@ export function getRuntime(): Promise<RuntimeStatusResponse> {
 }
 
 /**
+ * POST /api/claude/update (Quality Q18): 202 and the install of the newest
+ * Claude Code runs; how it goes arrives with `getRuntime`. 409 = one already
+ * runs, 503 = this backend does not install Claude Code.
+ */
+export function installClaude(): Promise<unknown> {
+  return request<unknown>('/api/claude/update', { method: 'POST' });
+}
+
+/**
  * POST /api/restart — hand the port to a fresh backend process.
  *
  * Deliberately NOT routed through `request()`: this is the one call whose

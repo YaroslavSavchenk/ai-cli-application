@@ -27,6 +27,7 @@
  */
 import assert from 'node:assert/strict';
 import { registerHooks } from 'node:module';
+import type { ClaudeStatus } from '../../shared/protocol-runtime.ts';
 import type { ToolAvailability, KeyStatus, HistoryEntry } from '../../shared/protocol.ts';
 import { nextImmediate } from './helpers.ts';
 
@@ -248,7 +249,19 @@ export function descendants(root: FakeElement): FakeElement[] {
   return out;
 }
 
-export const win = new FakeTarget();
+/** The waits of the start door (Q18) are the one thing here that arms a timer; a test fires them. */
+export const intervals: { fn: () => void; id: number }[] = [];
+export const win = Object.assign(new FakeTarget(), {
+  setInterval(fn: () => void): number {
+    const id = intervals.length + 1;
+    intervals.push({ fn, id });
+    return id;
+  },
+  clearInterval(id: number): void {
+    const i = intervals.findIndex((t) => t.id === id);
+    if (i !== -1) intervals.splice(i, 1);
+  },
+});
 export const body = new FakeElement('body');
 export const doc = Object.assign(new FakeTarget(), {
   body,
@@ -345,6 +358,12 @@ export interface Harness {
   keysHang: boolean;
   /** What `openSettings()` was called with, in order. */
   settingsOpens: { page?: string; focusKey?: string }[];
+  /** Quality Q18: `state.claude`, which decides whether a Claude launch waits. */
+  claude: ClaudeStatus | null;
+  /** What the statusline was told. */
+  flashes: string[];
+  /** Sessions the dialog put on screen. */
+  focused: string[];
 }
 
 export const H: Harness = {
@@ -366,6 +385,9 @@ export const H: Harness = {
   toolsFail: false,
   keysHang: false,
   settingsOpens: [],
+  claude: null,
+  flashes: [],
+  focused: [],
 };
 g.__launchHarness = H;
 
@@ -391,11 +413,11 @@ export const STUB_SRC: Record<string, string> = {
     export async function getHistory() { H.historyCalls++; return H.history; }`,
   state: `
     const H = globalThis.__launchHarness;
-    export const state = { get projects() { return H.projects; } };
+    export const state = { get projects() { return H.projects; }, get claude() { return H.claude; }, restarting: false };
     export function subscribe(fn) { H.subscribers.push(fn); }
     export function openDrawer(k) { H.drawers.push(k); }
     export function upsertSession(info) { H.upserted.push(info.id); }
-    export function focusSession() {}`,
+    export function focusSession(id) { H.focused.push(id); }`,
   log: `
     const H = globalThis.__launchHarness;
     const rec = (lvl) => (m) => { H.logs.push(lvl + ' ' + m); };
@@ -410,6 +432,14 @@ export const STUB_SRC: Record<string, string> = {
   settings: `
     const H = globalThis.__launchHarness;
     export function openSettings(opts) { H.settingsOpens.push(opts ?? {}); }`,
+  statusline: `
+    const H = globalThis.__launchHarness;
+    export function flash(msg) { H.flashes.push(msg); }`,
+  // Q18: the start door (session-start.ts) is real; the runtime answer behind
+  // it is always fresh here, so `H.claude` alone decides.
+  'runtime-poll': `
+    export async function readRuntime() {}
+    export function runtimeAge() { return { ms: 0, asks: 0 }; }`,
 };
 
 registerHooks({
@@ -417,10 +447,10 @@ registerHooks({
     // The query strips off: a test that needs a FRESH dialog instance imports
     // launch.ts with a cache-busting `?…`, and its imports must still be stubbed.
     // `launch-tools.ts` is a piece of the dialog split off (Q13); its api calls
-    // are the dialog's and go to the same stub.
+    // are the dialog's and go to the same stub; so do the start door's (Q18).
     const parent = (context.parentURL ?? '').replace(/\?.*$/, '');
-    if (parent.endsWith('/web/src/ui/launch.ts') || parent.endsWith('/web/src/ui/launch-tools.ts')) {
-      const m = /^(?:\.\.\/(api|state|log)|\.\/(panes|settings))\.ts$/.exec(specifier);
+    if (/\/web\/src\/ui\/(?:launch|launch-tools|session-start)\.ts$/.test(parent)) {
+      const m = /^(?:\.\.\/(api|state|log)|\.\/(panes|settings|statusline|runtime-poll))\.ts$/.exec(specifier);
       const name = m?.[1] ?? m?.[2];
       if (name !== undefined) return { url: `launch-stub:${name}`, shortCircuit: true };
     }

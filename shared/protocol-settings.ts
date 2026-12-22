@@ -136,7 +136,7 @@ export interface UiPrefs {
   tools?: UiTools;
   mascot?: UiMascot;
   /**
-   * Nocturne D6: the Claude Code version (`X.Y.Z`) whose out-of-range notice
+   * Nocturne D6: the Claude Code version (`X.Y.Z`) whose "too old" notice
    * the user hid; the notice shows again for any other version. The server
    * DROPS the key on PUT /api/prefs unless it is exactly `X.Y.Z`
    * (CLAUDE_VERSION_SHAPE in shared/claude-compat.ts; server/api-app.ts).

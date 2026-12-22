@@ -12,8 +12,12 @@
  * and hides; the resumed pairs reach `state.adoptResumed` with the boot's
  * snapshot; the log carries shapes only (no process name, no error text).
  *
- * `../api.ts`, `../state.ts` and `../log.ts` are stubbed for the module under
- * test; the model, `./util.ts` and the fake DOM are real.
+ * Quality Q18: with a Claude session among them the resume waits for an
+ * install, the offer steps aside and comes back on Cancel.
+ *
+ * `../api.ts`, `../state.ts`, `../log.ts` and the runtime answer are stubbed
+ * for the module under test and its start door (`./session-start.ts`, real);
+ * the models, `./util.ts` and the fake DOM are real.
  *
  * NOT claimed: where the sessions land in the tabs
  * (`ui-resume-layout-model.test.ts`); the corner stack's layout and colours in
@@ -24,6 +28,7 @@ import { test, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { registerHooks } from 'node:module';
 import { byClass, buttonByLabel, installDom, type FakeElement } from '../helpers/fake-dom.ts';
+import type { ClaudeStatus } from '../../shared/protocol-runtime.ts';
 import { drainMicrotasks } from '../helpers/helpers.ts';
 
 const dom = installDom();
@@ -33,9 +38,13 @@ interface Harness {
   resume: unknown;
   resumeThrows: boolean;
   calls: string[];
-  adopted: { snapshot: unknown; pairs: unknown[] }[];
+  adopted: { snapshot: unknown; pairs: unknown[]; keepActive: unknown }[];
   sessionsSet: number;
   logs: string[];
+  /** Quality Q18: `state.claude`, and what GET /api/history answers. */
+  claude: ClaudeStatus | null;
+  history: unknown[];
+  subscribers: ((kind: string) => void)[];
 }
 const H: Harness = {
   notice: null,
@@ -45,6 +54,9 @@ const H: Harness = {
   adopted: [],
   sessionsSet: 0,
   logs: [],
+  claude: null,
+  history: [],
+  subscribers: [],
 };
 (globalThis as unknown as Record<string, unknown>).__peHarness = H;
 
@@ -58,22 +70,28 @@ const STUB_SRC: Record<string, string> = {
       return H.resume;
     }
     export async function dismissPreviousExit() { H.calls.push('dismiss'); return null; }
+    export async function getHistory() { H.calls.push('history'); return H.history; }
     export async function getSessions() { H.calls.push('sessions'); return []; }`,
   state: `
     const H = globalThis.__peHarness;
-    export function adoptResumed(snapshot, pairs) { H.adopted.push({ snapshot, pairs }); }
+    export const state = { get claude() { return H.claude; }, restarting: false };
+    export function subscribe(fn) { H.subscribers.push(fn); }
+    export function adoptResumed(snapshot, pairs, keepActive) { H.adopted.push({ snapshot, pairs, keepActive }); }
     export function setSessions() { H.sessionsSet += 1; }`,
   log: `
     const H = globalThis.__peHarness;
     const rec = (l) => H.logs.push(l);
     export const log = { debug: rec, info: rec, warn: rec, error: rec };
     export function formatError(e) { return e instanceof Error ? e.message : String(e); }`,
+  'runtime-poll': `
+    export async function readRuntime() {}
+    export function runtimeAge() { return { ms: 0, asks: 0 }; }`,
 };
 
 registerHooks({
   resolve(specifier, context, nextResolve) {
-    if (/\/web\/src\/ui\/previous-exit\.ts$/.test(context.parentURL ?? '')) {
-      const m = /^\.\.\/(api|state|log)\.ts$/.exec(specifier);
+    if (/\/web\/src\/ui\/(?:previous-exit|session-start)\.ts$/.test(context.parentURL ?? '')) {
+      const m = /^\.\.?\/(api|state|log|runtime-poll)\.ts$/.exec(specifier);
       if (m !== null) return { url: `pe-stub:${m[1] as string}`, shortCircuit: true };
     }
     return nextResolve(specifier, context);
@@ -91,9 +109,13 @@ interface PeModule {
 }
 // Computed specifier: the server tsconfig must not walk the browser graph.
 const PE = (await import(new URL('../../web/src/ui/previous-exit.ts', import.meta.url).href)) as PeModule;
+const SS = (await import(new URL('../../web/src/ui/session-start.ts', import.meta.url).href)) as {
+  waitingSessions(): number;
+  cancelWaiting(): void;
+};
 
 const AT = new Date(2026, 10, 24, 12, 53).toISOString();
-const SNAPSHOT = { views: [], active: 'marker' };
+const SNAPSHOT = { views: [] as unknown[], active: 'marker' };
 const session = (id: string): Record<string, unknown> => ({ id, title: 'claude', status: 'running', createdAt: AT });
 
 let refocused = 0;
@@ -102,10 +124,12 @@ let refocused = 0;
 async function boot(): Promise<FakeElement> {
   const stack = dom.doc.createElement('div');
   dom.body.append(stack);
-  await PE.initPreviousExit(stack, SNAPSHOT, () => {
+  // Not awaited: a resume that waits for Claude Code (Q18) settles only after
+  // the wait. Every stub answers in microtasks.
+  void PE.initPreviousExit(stack, SNAPSHOT, () => {
     refocused += 1;
   });
-  await drainMicrotasks(8);
+  await drainMicrotasks(40);
   return stack.children[0] as FakeElement;
 }
 const text = (card: FakeElement, cls: string, i = 0): string => (byClass(card, cls)[i] as FakeElement).textContent;
@@ -119,6 +143,8 @@ beforeEach(() => {
   H.adopted = [];
   H.sessionsSet = 0;
   H.logs = [];
+  H.claude = null;
+  H.history = [];
   refocused = 0;
   dom.storage.clear();
 });
@@ -258,4 +284,62 @@ test('the log carries the cause and the counts, never the process name', async (
   assert.ok(H.logs.includes('previous exit: cause=oom sessions=1 resume'), H.logs.join('\n'));
   assert.ok(H.logs.includes('previous exit: resume (auto) resumed=0 failed=1'), H.logs.join('\n'));
   assert.equal(H.logs.some((l) => l.includes('secretjob') || l.includes('a sentence')), false);
+});
+
+// ---------------------------------------------------------------------------
+// Quality Q18: the resume waits for Claude Code
+// ---------------------------------------------------------------------------
+
+const claude = (state: ClaudeStatus['update']['state']): ClaudeStatus => ({
+  version: '2.1.325',
+  compat: 'ok',
+  min: '2.1.263',
+  testedUpTo: '2.1.325',
+  update: { state, latest: '2.1.356', error: null },
+});
+
+test('Q18: the resume after Restart waits for the install, resumes once when it ends, and leaves the user where they went', async () => {
+  dom.storage.setItem('aism.recover', String(Date.now()));
+  H.notice = { at: AT, cause: 'wsl-stopped', detail: null, sessions: 2 };
+  H.resume = { resumed: [{ historyId: 'h1', previousSessionId: 'old-1', session: session('new-1') }], failed: [] };
+  H.claude = claude('installing');
+  const card = await boot();
+  assert.equal(H.calls.includes('resume'), false, 'nothing resumed yet');
+  assert.equal(SS.waitingSessions(), 2, 'the notice’s count waits');
+  assert.equal(card.hidden, true, 'the install card says it; this one steps aside');
+  await new Promise((r) => setTimeout(r, 2)); // a later clock reading than the wait's start
+  for (const h of dom.win.handlers) if (h.type === 'keydown') (h.fn as (e: unknown) => void)({});
+  H.claude = claude('failed');
+  for (const fn of H.subscribers) fn('conn');
+  await drainMicrotasks(12);
+  assert.equal(H.calls.filter((c) => c === 'resume').length, 1, 'once, also when the install failed');
+  assert.equal(H.adopted[0]?.keepActive, true, 'the user typed meanwhile: their tab stays');
+  assert.equal(text(card, 'ut-title'), '1 session resumed');
+});
+
+test('Q18: Cancel on a waiting resume brings the offer back and resumes nothing', async () => {
+  H.notice = { at: AT, cause: 'wsl-stopped', detail: null, sessions: 1 };
+  H.claude = claude('installing');
+  const card = await boot();
+  buttonByLabel(card, 'Resume 1 session').click();
+  await drainMicrotasks(8);
+  assert.equal(card.hidden, true);
+  SS.cancelWaiting();
+  await drainMicrotasks(8);
+  assert.equal(H.calls.includes('resume'), false);
+  assert.equal(card.hidden, false);
+  assert.equal((buttonByLabel(card, 'Resume 1 session') as unknown as { disabled: boolean }).disabled, false);
+});
+
+test('Q18: sessions of the previous run without Claude among them never wait', async () => {
+  dom.storage.setItem('aism.recover', String(Date.now()));
+  H.notice = { at: AT, cause: 'wsl-stopped', detail: null, sessions: 1 };
+  H.resume = { resumed: [], failed: [] };
+  H.claude = claude('installing');
+  H.history = [{ sessionId: 'old-1', command: '/bin/bash' }];
+  SNAPSHOT.views = [{ slots: [{ kind: 'session', id: 'old-1' }] }];
+  await boot();
+  SNAPSHOT.views = [];
+  assert.equal(SS.waitingSessions(), 0);
+  assert.equal(H.calls.includes('resume'), true);
 });

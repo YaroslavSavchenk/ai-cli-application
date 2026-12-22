@@ -249,7 +249,7 @@ test('every existing wire is still in the panel (A7 is a restyle, not a rewrite)
     // the overlay — so those two wires are the ones below, not the old pair.
     // D6 moved the check itself to ui/update-check.ts, shared with the Claude
     // Code notice; the page wires the one exported check.
-    ['runUpdateCheck(checkHooks)', 'Check for updates'],
+    ['runUpdateCheck(checkBtn, checkHooks)', 'Check for updates'],
     ["openRestartConfirm('settings')", 'the restart confirmation'],
     ["from './shortcuts-rows.ts'", 'the one keyboard table'],
     ['statusLineDefaults()', 'Reset to defaults'],

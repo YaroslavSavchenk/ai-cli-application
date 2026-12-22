@@ -36,6 +36,11 @@ const HANDOFF_ENV = [
   'AI_SM_PTY_HOST_IDLE_MS',
   'AI_SM_PTY_HOST_ORPHAN_MS',
   'AI_SM_PTY_HOST_BUILD',
+  // Q18 (server/index-claude.ts): whether THIS backend updates Claude Code, and
+  // which host it asks. A dev backend started from a terminal of this one must
+  // never install anything because its parent was allowed to.
+  'AI_SM_CLAUDE_UPDATE',
+  'AI_SM_CLAUDE_RELEASES_BASE',
 ] as const;
 
 /**

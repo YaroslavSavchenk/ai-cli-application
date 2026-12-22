@@ -60,15 +60,22 @@ after(async () => {
 
 test('the watch probes in the sessions’ environment, and GET /api/tools pokes it when claude changed', async () => {
   const lines: string[] = [];
-  const { claude, tools } = createClaudeWiring({
+  const claude = createClaudeWiring({
     log: (level, msg) => void lines.push(`${level} ${msg}`),
     installed: false,
+    paths: { dataDir: root, claudeInstallFile: join(root, 'claude-install.json') },
   });
   try {
     await claude.start();
     assert.deepEqual(
       claude.status(),
-      { version: '2.1.280', compat: 'ok', min: '2.1.263', testedUpTo: '2.1.325' },
+      {
+        version: '2.1.280',
+        compat: 'ok',
+        min: '2.1.263',
+        testedUpTo: '2.1.325',
+        update: { state: 'off', latest: null, error: null },
+      },
       'CLAUDECODE is stripped from the probe, as from a session',
     );
 
@@ -77,7 +84,7 @@ test('the watch probes in the sessions’ environment, and GET /api/tools pokes 
     const file = join(binDir, 'claude');
     await writeFile(file, DOUBLE.replace('2.1.280', '2.1.400'), { mode: 0o755 });
     await utimes(file, 1_700_000_000, 1_700_000_000);
-    assert.equal((await tools()).claude, true);
+    assert.equal((await claude.tools()).claude, true);
     // Inside the one-minute window since start(): the watch schedules the
     // re-probe and says so; that line is the proof tools() reached it.
     await waitUntil(

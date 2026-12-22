@@ -84,6 +84,8 @@ test('the same fault is written once per page, a different one again', () => {
 });
 
 test('both polls of the shell hand their catch to it', () => {
-  const shell = readSource('web', 'src', 'main-shell.ts');
-  for (const where of ['session poll', 'runtime poll']) assert.ok(shell.includes(`logCaught('${where}', err);`), where);
+  const polls = { 'session poll': ['main-shell.ts'], 'runtime poll': ['ui', 'runtime-poll.ts'] };
+  for (const [where, file] of Object.entries(polls)) {
+    assert.ok(readSource('web', 'src', ...file).includes(`logCaught('${where}', err);`), where);
+  }
 });

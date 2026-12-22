@@ -143,6 +143,7 @@ export {
   toggleCommitFile,
   setWsLatency,
   setRuntime,
+  forgetClaude,
   setRestarting,
   setBackendReachable,
 } from './state-chrome.ts';

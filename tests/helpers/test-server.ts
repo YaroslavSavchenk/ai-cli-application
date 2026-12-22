@@ -18,6 +18,17 @@ import type { RuntimeInfo } from '../../shared/protocol.ts';
 import { projectRoot, settleWithin, waitUntil } from './helpers.ts';
 import { stopDataDirPtyHost } from './pty-host-backend-fixture.ts';
 
+/**
+ * NO TEST BACKEND EVER UPDATES THE REAL CLAUDE CODE (Quality Q18). An
+ * installed bundle does that by itself, and the suite boots installed bundles;
+ * a developer may have the dev switch exported. Set for this whole test
+ * process, not only in `startTestServer`: the files that spawn
+ * `server/index.ts` themselves pass this environment on. A test of the feature
+ * turns it on per backend, with a HOME of its own
+ * (tests/helpers/claude-update-fixture.ts).
+ */
+process.env['AI_SM_CLAUDE_UPDATE'] = '0';
+
 /** The suite runs every test backend over a real pty-host (CI's socket leg, D9 P3). */
 const SOCKET_SUITE = process.env['AI_SM_TEST_PTY_HOST'] === 'socket';
 

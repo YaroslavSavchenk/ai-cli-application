@@ -135,6 +135,35 @@ export interface ClaudeStatus {
   min: string;
   /** CLAUDE_SUPPORTED.testedUpTo. */
   testedUpTo: string;
+  /** Quality Q18: is there a newer Claude Code, and is it being installed. */
+  update: ClaudeUpdateStatus;
+}
+
+/**
+ * ClaudeStatus.update (Quality Q18, `.claude/plans/quality/PLAN-Q18.md`),
+ * decided by server/claude-update.ts:
+ *   - `off`        this backend never updates Claude Code: the check is not
+ *                  running (a dev backend without its switch), or `claude` is
+ *                  missing or not a native install, or DISABLE_UPDATES is
+ *                  set. `latest` may still be known then: Settings says
+ *                  which version is out.
+ *   - `checking`   the first request and the first version probe of this run
+ *                  are out (at most 5 s); retries are not reported.
+ *   - `current`    nothing newer is known. Offline ends here too (`latest`
+ *                  null).
+ *   - `available`  a newer version is out and nothing installs it by itself.
+ *   - `installing` the installer runs (at most 10 minutes).
+ *   - `failed`     the last install did not bring a newer version; `error`
+ *                  says why.
+ */
+export type ClaudeUpdateState = 'off' | 'checking' | 'current' | 'available' | 'installing' | 'failed';
+
+export interface ClaudeUpdateStatus {
+  state: ClaudeUpdateState;
+  /** The newest released `X.Y.Z`, or null when not known. */
+  latest: string | null;
+  /** One line of at most 200 characters, control characters stripped; only with `failed`. */
+  error: string | null;
 }
 
 /**

@@ -22,7 +22,7 @@
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdir, rm, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { realpathSync } from 'node:fs';
 import { join } from 'node:path';
 import type { SessionAgent } from '../../shared/protocol.ts';
@@ -197,7 +197,9 @@ test('watcher: a directory that disappears mid-flight is a skipped poll, not a c
     await waitFor(w.seen, (a) => a.length === 1);
     const calls = w.seen.length;
     const rows = w.seen[w.seen.length - 1]?.agents;
-    await rm(join(w.root, '-slug'), { recursive: true, force: true });
+    // Renamed away, not deleted in place: a recursive rm empties the directory
+    // first, and a poll in between rightly reports an EMPTY one.
+    await rename(join(w.root, '-slug'), join(w.root, '-gone'));
     await sleep(NO_REPORT_MS);
     // The last list stands — what those agents cost is still true. (B11: the
     // transcript's parent is gone too, so the turn becomes unknown: that is the
