@@ -16,10 +16,11 @@
 #     (~/.bashrc returns before the nvm lines), so when the PATH node is
 #     missing or too old, source nvm.sh explicitly;
 #   - start the server in a NEW SESSION (setsid) with stdin/stdout on
-#     /dev/null and stderr in a file, so it survives wsl.exe (and this shell) exiting - the
-#     backend must never die with the launcher console. (Its lifetime is
-#     bound to UI presence instead: it shuts itself down after the last
-#     window closes; see memory/decisions/lifecycle-bound-backend.md.)
+#     /dev/null and stderr in a file, and not end before it IS in that
+#     session, so it survives wsl.exe (and this shell) exiting - the backend
+#     must never die with the launcher console. (Its lifetime is bound to UI
+#     presence instead: it shuts itself down after the last window closes; see
+#     memory/decisions/lifecycle-bound-backend.md.)
 #     The server logs to $AI_SM_DATA_DIR/server.log itself;
 #   - keep what the server says on stderr (Q20): a backend that dies before its
 #     own logger exists, or in native code, says why nowhere else. It goes to
@@ -29,12 +30,13 @@
 #     made, stderr goes to /dev/null and the backend starts all the same.
 #
 # Exit codes (mapped to messages in launch.ps1):
-#   0  started (detached; launcher polls runtime.json + /health for truth)
+#   0  started, in its own session (launcher polls runtime.json + /health for truth)
 #   10 repo dir missing / cd failed
 #   11 no usable node found (PATH and nvm both checked; an installed bundle
 #      never gets here -- it carries its own node)
 #   12 node found but older than 24 (same: bundled node is never probed)
 #   13 data dir argument not absolute after shell expansion
+#   14 the server's process ended, or hung, before it was in its own session
 
 DATADIR="${1:-$HOME/.ai-session-manager}"
 case "$DATADIR" in
@@ -114,13 +116,25 @@ open_stderr_file() {
 open_stderr_file 2>/dev/null || exec 3>/dev/null
 
 export AI_SM_DATA_DIR="$DATADIR"
-# NOTE: foreground `setsid --fork`, deliberately NOT `setsid ... &`.
-# On current WSL2, processes backgrounded with `&` through a
-# `wsl.exe -- bash -lc` invocation are killed when that wsl.exe session is
-# torn down (verified 2026-07-18: `setsid nohup sleep &` dies, with or
-# without a wrapping subshell). With --fork in the foreground, this shell
-# waits for the intermediate setsid parent, so by the time bash (and
-# wsl.exe) exit, the server is already reparented to init in its own
-# session - and survives.
-setsid --fork nohup "$NODE" server/index.ts </dev/null >/dev/null 2>&3 3>&-
+# The backend must be out of this script's session before the script ends.
+# wsl.exe gives the script a terminal and makes it the session leader; when it
+# exits, the kernel sends SIGHUP to its process group. `setsid --fork` returns
+# as soon as it has forked, so its child could still be in that group: killed
+# before its own setsid(), with exit code 0 here and no trace anywhere (measured
+# 2026-12-22, a few in a hundred starts, more on a busy machine; most likely
+# also what killed `setsid nohup ... &` in 2026-07). Two guards:
+#   - HUP is ignored from before the fork, and a child inherits that;
+#   - the child says "up" through a pipe once it runs, which is after its
+#     setsid(), and this script waits for that word. Its end of the pipe closes
+#     when it becomes the server (stdout to /dev/null). When it dies first, read
+#     sees the end of the pipe at once; when it hangs, read gives up after 20 s
+#     and the child ends on its late "up" (nobody reads it any more), so no
+#     backend comes up behind an error message.
+trap '' HUP
+up=''
+read -r -t 20 up < <(
+  exec setsid --fork /bin/sh -c 'echo up && exec nohup "$@" >/dev/null' sh \
+    "$NODE" server/index.ts </dev/null 2>&3 3>&-
+)
+[ "$up" = up ] || exit 14
 exit 0

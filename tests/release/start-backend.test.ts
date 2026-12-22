@@ -24,6 +24,13 @@
  * few externals the script uses), so nothing about the developer's own machine
  * — a real node, an nvm install, the ambient HOME — can leak into a result.
  *
+ * It also has to end LATER than the moment the backend is in its own session:
+ * what is still in the script's session when it ends is killed by a SIGHUP,
+ * with exit code 0 and no trace (2026-12-22: 29 of 400 starts on a busy
+ * machine). A `setsid` on PATH that is slow, dies or hangs stands in for that
+ * window; the SIGHUP itself needs the terminal `wsl.exe` gives, so that rate is
+ * NOT claimed here (measured by hand through `wsl.exe`).
+ *
  * The third answer it gives is where the backend's stderr goes (Q20): a server
  * that dies before its own logger exists says why nowhere else, so it is kept
  * in `<data dir>/backend-stderr.log`. If that breaks silently, a backend that
@@ -216,8 +223,8 @@ function runScript(app: App, scriptPath: string, dataDir: string): Promise<RunRe
 }
 
 /**
- * The launch is `setsid --fork nohup …`: the script returns as soon as the
- * intermediate parent forks, so the stub may still be starting. Wait for its
+ * The script returns once the new process is in its own session, just before it
+ * becomes the stub, so the stub may still be starting. Wait for its
  * marker instead of assuming it is already there.
  */
 function markerOf(app: App, which: 'bundled' | 'path' | 'next'): Promise<Record<string, string>> {
@@ -613,5 +620,108 @@ test('start-backend: a FIFO at the stderr name that cannot be removed does not h
     if (hung) await withDeadline(readFile(fifo), 2_000, 'the hung start').catch(() => undefined);
     await chmod(dataDir, 0o700);
     await rm(app.root, { recursive: true, force: true });
+  }
+});
+
+// --- 5. not before the backend is in its own session --------------------------
+
+/** What the stand-in `setsid` below calls, by full path: PATH is the bare one. */
+const sleepBin = onPath('sleep');
+const grepBin = onPath('grep');
+const windowSkip: string | false =
+  skip !== false ? skip : sleepBin === null || grepBin === null ? 'sleep or grep not on PATH' : false;
+
+/** Replaces the app's `setsid` by one that forks as `--fork` does and runs `child` before (or instead of) the real one, `$REAL "$@"`. */
+async function standInSetsid(app: App, child: string): Promise<void> {
+  await rm(join(app.binDir, 'setsid'));
+  await writeFile(
+    join(app.binDir, 'setsid'),
+    `#!/bin/sh\nshift\nREAL='${resolvedExternals.get('setsid') as string}'\n( ${child} ) &\nexit 0\n`,
+    { mode: 0o755 },
+  );
+}
+
+test('start-backend: a new process that is slow to leave the session is waited for, with SIGHUP ignored', { skip: windowSkip }, async () => {
+  const app = await makeApp({ bundledNode: { major: 24 } });
+  try {
+    const state = join(app.root, 'state');
+    await standInSetsid(app, `${sleepBin} 0.5; ${grepBin} SigIgn /proc/self/status > '${state}'; exec "$REAL" "$@"`);
+    const r = await runScript(app, join(app.versionDir, 'launcher', 'start-backend.sh'), join(app.root, 'data'));
+    // Read at once, not waited for: the script may not end before this moment.
+    const seen = await readFile(state, 'utf8').catch(() => 'nothing: the script ended first');
+    assert.equal(r.code, 0, `${r.stdout}${r.stderr}`);
+    const ignored = /^SigIgn:\s*([0-9a-f]+)$/m.exec(seen);
+    assert.ok(ignored, `the new process had not left the session yet: ${seen}`);
+    // SIGHUP is signal 1, the lowest bit; ignored BEFORE nohup gets to run.
+    assert.equal(BigInt(`0x${ignored[1]}`) & 1n, 1n, 'SIGHUP can still kill it in that window');
+    await markerOf(app, 'bundled');
+  } finally {
+    await rm(app.root, { recursive: true, force: true });
+  }
+});
+
+test('start-backend: a new process that dies at once is exit 14, without waiting', { skip }, async () => {
+  const app = await makeApp({ bundledNode: { major: 24 } });
+  try {
+    await standInSetsid(app, 'exit 1');
+    const started = performance.now();
+    const r = await runScript(app, join(app.versionDir, 'launcher', 'start-backend.sh'), join(app.root, 'data'));
+    assert.equal(r.code, 14, `${r.stdout}${r.stderr}`);
+    assert.ok(performance.now() - started < 5_000, 'it waited out the 20 s for a process that is gone');
+    await assertNeverLaunched(app);
+  } finally {
+    await rm(app.root, { recursive: true, force: true });
+  }
+});
+
+test('start-backend: a new process that hangs is exit 14 too, and starts no backend afterwards', { skip: windowSkip }, async () => {
+  const app = await makeApp({ bundledNode: { major: 24 } });
+  try {
+    // The real wait is 20 s; the copy under test waits 1.
+    const script = join(app.versionDir, 'launcher', 'start-backend.sh');
+    const source = await readFile(script, 'utf8');
+    assert.equal(source.split('read -r -t 20 up').length, 2, 'the bounded wait is gone');
+    await writeFile(script, source.replace('read -r -t 20 up', 'read -r -t 1 up'));
+    const done = join(app.root, 'done');
+    await standInSetsid(app, `${sleepBin} 2; "$REAL" "$@"; echo done > '${done}'`);
+    const r = await runScript(app, script, join(app.root, 'data'));
+    assert.equal(r.code, 14, `${r.stdout}${r.stderr}`);
+    await waitUntil(async () => ((await readFile(done, 'utf8').catch(() => '')) !== '' ? true : undefined), 'the late process to end');
+    await assertNeverLaunched(app);
+  } finally {
+    await rm(app.root, { recursive: true, force: true });
+  }
+});
+
+test('start-backend: the backend holds none of the script pipes', { skip: stderrSkip || (onPath('readlink') === null && 'readlink not on PATH') }, async () => {
+  // One that leaks keeps the wsl.exe call (and so the launcher) waiting on it.
+  const app = await makeTalkingApp('');
+  try {
+    const node = join(app.versionDir, 'node', 'bin', 'node');
+    const stub = await readFile(node, 'utf8');
+// No $(...) here: its own pipe would be in the list.
+    const list = `for f in /proc/$$/fd/*; do printf 'fd%s=' "\${f##*/}"; '${onPath('readlink')}' "$f" || echo gone; done\n  `;
+    await writeFile(node, stub.replace("printf 'end=1", (end) => list + end));
+    const dataDir = join(app.root, 'data');
+    await startOnce(app, dataDir);
+    const m = await markerOf(app, 'bundled');
+    assert.equal(m['fd0'], '/dev/null', 'stdin');
+    assert.equal(m['fd2'], join(dataDir, STDERR), 'stderr');
+    const fds = Object.entries(m).filter(([k]) => /^fd\d+$/.test(k));
+    assert.ok(fds.length >= 3, JSON.stringify(m));
+    assert.deepEqual(fds.filter(([, to]) => /^(pipe|socket):/.test(to)), [], 'a pipe or socket leaked into the backend');
+  } finally {
+    await rm(app.root, { recursive: true, force: true });
+  }
+});
+
+test('start-backend: every exit code has its message in launch.ps1 and its row in the README', async () => {
+  const codes = [...new Set([...(await readFile(SCRIPT, 'utf8')).matchAll(/\bexit (1\d)\b/g)].map((m) => m[1]!))].sort();
+  assert.deepEqual(codes, ['10', '11', '12', '13', '14']);
+  const launch = await readFile(join(projectRoot, 'launcher', 'launch.ps1'), 'utf8');
+  const readme = await readFile(join(projectRoot, 'launcher', 'README.md'), 'utf8');
+  for (const code of codes) {
+    assert.match(launch, new RegExp(`^\\s+${code} \\{ Fail "`, 'm'), `launch.ps1 has no message for ${code}`);
+    assert.match(readme, new RegExp(`^\\| ${code} \\|`, 'm'), `the README has no row for ${code}`);
   }
 });

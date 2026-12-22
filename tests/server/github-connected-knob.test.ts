@@ -201,11 +201,11 @@ test('AI_SM_GITHUB_API_BASE pointed off loopback: the server REFUSES to start (e
   }
 });
 
-test('a refused start writes the REASON to server.log (production stderr is /dev/null)', async () => {
-  // launcher/start-backend.sh runs the backend as
-  // `setsid --fork nohup node server/index.ts </dev/null >/dev/null 2>&1`, so
-  // stderr is discarded: without this line a misconfigured value surfaces only
-  // as the launcher's health-check timeout. The three guarantees the refusal
+test('a refused start writes the REASON to server.log, where it is looked for', async () => {
+  // launcher/start-backend.sh sends the backend's stderr to
+  // backend-stderr.log, which reaches the log only at the next start: without
+  // this line a misconfigured value surfaces first as the launcher's
+  // health-check timeout. The three guarantees the refusal
   // already had are asserted right here alongside it: exit 1, no runtime.json.
   const res = await expectRefusedStart('https://api.evil.example.com');
   try {

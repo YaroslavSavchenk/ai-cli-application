@@ -222,6 +222,7 @@ test('the wait for the backend polls several times a second and does not hang on
     // ONE connect to such a port, so four of those alone would be over 8 s.
     const out = await runPs(dir, `
 ${poll[0]}
+${rawMember(launch, 'function Start-PortConnect(')}
 ${rawMember(launch, 'function Test-PortOpen(')}
 ${rawMember(launch, 'function Wait-ForHealthy(')}
 $script:reads = 0
@@ -242,6 +243,41 @@ $listener.Stop()
     assert.equal(said, 'healthy after 5 polls');
     // About 500 ms here. One poll a second (what it was) needs over 4 s.
     assert.ok(Number(ms) < 3000, `five polls took ${ms} ms`);
+  } finally {
+    await removeTempDir(dir);
+  }
+});
+
+test('a machine whose local connects are slow, or never answer, does not wait out a long gate', { skip }, async () => {
+  const dir = await makeTempDir('ai-sm-llog-');
+  try {
+    // An antivirus or firewall in the way: every connect takes 200 ms, four
+    // times what one poll waits. Then connects that never end at all, while
+    // the health request (which has its own 3 s) works.
+    const out = await runPs(dir, `
+${/^\$HealthPollMs = \d+$/m.exec(launch)![0]}
+${rawMember(launch, 'function Test-PortOpen(')}
+${rawMember(launch, 'function Wait-ForHealthy(')}
+$script:closed = 0; $script:opened = 0
+function Start-PortConnect([int]$Port) {
+    $script:opened++
+    $client = [pscustomobject]@{}
+    $client | Add-Member -MemberType ScriptMethod -Name Close -Value { $script:closed++ }
+    [pscustomobject]@{ Client = $client; Task = [System.Threading.Tasks.Task]::Delay($script:connectMs) }
+}
+function Read-RuntimeInfo { [pscustomobject]@{ Port = 4000 } }
+function Test-Health([int]$Port) { return ($Port -eq 4000) }
+function Write-LaunchStep { }
+$times = foreach ($script:connectMs in 200, 600000) {
+    $sw = [System.Diagnostics.Stopwatch]::StartNew()
+    [void](Wait-ForHealthy -TimeoutSec 60)
+    $sw.ElapsedMilliseconds
+}
+[Console]::Out.Write("|$($times -join '|')|$($script:opened - $script:closed)")`);
+    const [, slow, never, left] = out.split('|');
+    assert.ok(Number(slow) < 1500, `connects of 200 ms: ${slow} ms, so the gate waited instead of the connect`);
+    assert.ok(Number(never) > 2500 && Number(never) < 6000, `connects that never end: ${never} ms, about 3 s expected`);
+    assert.equal(left, '0', 'every connect is closed again');
   } finally {
     await removeTempDir(dir);
   }

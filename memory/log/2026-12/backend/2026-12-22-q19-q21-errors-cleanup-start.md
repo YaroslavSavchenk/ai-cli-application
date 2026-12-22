@@ -35,6 +35,12 @@ Decisions: [[log-everything]] (amended). Plan `.claude/plans/PLAN-QUALITY.md`.
   could fill it. Lines of requests without the token never reach it.
 - Windows takes about 2 s to refuse a closed local port; probe with a short
   connect before the health request.
+- **A start could vanish without a trace** (also in v0.4.10): `wsl.exe` makes
+  `start-backend.sh` the leader of a terminal session, so its exit sends SIGHUP
+  to the group, and `setsid --fork` returns before the child has left it. 29 of
+  400 starts lost under load, 0 of 400 since the script ignores SIGHUP before
+  the fork and waits for the child's word (exit 14 when it never comes). The
+  user saw this as 90 s of waiting and "Backend did not become healthy".
 - The Windows and WSL clocks differ by up to 2 s: allow for that when laying
   `launcher.log` beside `server.log`.
 
@@ -42,4 +48,7 @@ Decisions: [[log-everything]] (amended). Plan `.claude/plans/PLAN-QUALITY.md`.
 
 - User, after the next install: `launcher.log` should end in `launch done in …
   ms`; its times decide whether the window opens before the backend is up.
+- Codex's models and levels come from its source at rust-v0.179.0 and were never
+  run live: the user's Codex login has expired and the user chose not to renew
+  it (2026-12-22). Opus 5.6 and Sonnet 5.6 did answer live.
 - A stale `runtime.json` after a power-off costs 2 s in the first health check.

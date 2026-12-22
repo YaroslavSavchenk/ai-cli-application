@@ -141,13 +141,26 @@ Its exit codes, as `launch.ps1` maps them to messages:
 
 | Code | Meaning |
 | --- | --- |
-| 0 | started, detached (the launcher then polls runtime.json + `/health`) |
+| 0 | started, in its own session (the launcher then polls runtime.json + `/health`) |
 | 10 | app/repo directory missing, or `cd` failed |
 | 11 | no usable node found (PATH and nvm both checked) |
 | 12 | a node was found, but older than 24 |
 | 13 | the data dir argument was not absolute after shell expansion |
+| 14 | the backend's process ended, or hung for 20 s, before it was in its own session |
 
-It also keeps what the backend says on **stderr** (Q20), in
+11 and 12 are developer-clone codes: an installed bundle carries its own
+runtime, so seeing either one there means the bundle is incomplete — reinstall.
+
+**Why it waits for the backend's own session.** `wsl.exe` makes the script the
+leader of a terminal session, and when the script ends the kernel sends SIGHUP
+to everything still in its process group. `setsid --fork` returns right after
+its fork, so until 2026-12-22 a start now and then (29 of 400 on a busy
+machine) killed the backend before its own `setsid()` — exit code 0, no trace,
+and 90 s of waiting in the launcher. Now the new process ignores SIGHUP from
+before the fork, and the script ends only when that process has said, through a
+pipe, that it runs in its own session. If it never does, that is code 14.
+
+The script also keeps what the backend says on **stderr** (Q20), in
 `<data dir>/backend-stderr.log` (0600): a backend that dies before its own
 logger exists, or in native code, says why nowhere else. The file is normally
 empty. When it is not, the next start first renames it to
@@ -155,9 +168,6 @@ empty. When it is not, the next start first renames it to
 removes at boot. Neither name is ever written through a symlink, and when the
 file cannot be made the backend starts all the same, its stderr on
 `/dev/null`.
-
-11 and 12 are developer-clone codes: an installed bundle carries its own
-runtime, so seeing either one there means the bundle is incomplete — reinstall.
 
 ## In-app update (the Windows half)
 
@@ -640,8 +650,9 @@ writes nothing. A normal start:
 Most of the wait for a healthy backend is not the backend: it listens within
 20 ms, but Windows opens its side of a new WSL port only some 0.3–0.8 s later.
 A connect that comes too early is worse than none — Windows retries it for
-about two seconds before it says no — so each poll first tries the port for
-50 ms.
+about two seconds before it says no — so for the first 3 s each poll starts one
+more connect and asks for the backend's health only once one of them is
+accepted.
 
 **`host.log`** — the window: its start (`timing: window shown / WebView2 ready
 / first page loaded after N ms`, counted from the start of its process), a

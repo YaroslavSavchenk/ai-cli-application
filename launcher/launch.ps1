@@ -465,31 +465,45 @@ function Test-Health([int]$Port) {
     }
 }
 
-function Test-PortOpen([int]$Port, [int]$TimeoutMs) {
-    # Whether something accepts on the port within $TimeoutMs. For the poll
-    # loop below: Windows answers a connect to a closed local port only after
+function Start-PortConnect([int]$Port) {
+    # One connect under way: its client, and the task that ends when it does.
+    $client = New-Object System.Net.Sockets.TcpClient
+    return [pscustomobject]@{ Client = $client; Task = $client.ConnectAsync('127.0.0.1', $Port) }
+}
+
+function Test-PortOpen([int]$Port, [int]$TimeoutMs, [System.Collections.ArrayList]$Connects) {
+    # Whether something accepts on the port, asked again at every poll of the
+    # loop below. Windows answers a connect to a closed local port only after
     # retrying it for about two seconds, so Test-Health on a port that opens a
     # moment later (or on a stale runtime.json's dead one) costs far more than
     # the poll itself.
-    $client = New-Object System.Net.Sockets.TcpClient
-    try {
-        return ($client.ConnectAsync('127.0.0.1', $Port).Wait($TimeoutMs) -and $client.Connected)
-    } catch {
-        return $false
-    } finally {
-        $client.Close()
+    # Each call starts one more connect and waits $TimeoutMs for ANY of those
+    # under way. Where a local connect is slow (an antivirus, a firewall) the
+    # first one still gets there, a poll or two later; waiting longer for each
+    # instead would notice a port that just opened later. The caller keeps
+    # $Connects and closes them.
+    [void]$Connects.Add((Start-PortConnect -Port $Port))
+    [void][System.Threading.Tasks.Task]::WaitAny(
+        [System.Threading.Tasks.Task[]]@($Connects | ForEach-Object { $_.Task }), $TimeoutMs)
+    foreach ($connect in @($Connects)) {
+        if ($connect.Task.Status -eq 'RanToCompletion') { return $true }
+        # Refused: gone, or the next WaitAny would return at once because of it.
+        if ($connect.Task.IsCompleted) {
+            $connect.Client.Close()
+            $Connects.Remove($connect)
+        }
     }
+    return $false
 }
 
 function Start-Backend {
     # start-backend.sh (in the repo, Linux side) resolves a Node >= 24
     # (loading nvm explicitly - invisible to non-interactive login shells),
-    # then runs `setsid --fork nohup node server/index.ts` (foreground, no
-    # stdio of ours) so the server is reparented into its own session
-    # before wsl.exe exits - `&`-backgrounded children get killed with the
-    # interop session on current WSL2. The server does its own logging to
-    # $DataDir/server.log; what it says before that log exists is in
-    # $DataDir/backend-stderr.log.
+    # then runs `setsid --fork ... nohup node server/index.ts` (no stdio of
+    # ours) and returns only once that process is in its own session: what is
+    # still in the session of this wsl.exe call when it ends is killed with it.
+    # The server does its own logging to $DataDir/server.log; what it says
+    # before that log exists is in $DataDir/backend-stderr.log.
     Write-Host "Starting backend in '$Distro' (repo: $RepoPath)..."
     & wsl.exe -d $Distro -- bash -lc "$RepoPath/launcher/start-backend.sh $DataDir"
     # Every failure goes through Fail so -Silent surfaces it as a message
@@ -500,6 +514,7 @@ function Start-Backend {
         11 { Fail "no usable node found inside $Distro (login PATH and nvm both checked). If you installed with the Setup, its bundled runtime is missing - reinstall." }
         12 { Fail "Node >= 24 required inside $Distro (an older version was found; try 'nvm install 24'). If you installed with the Setup, its bundled runtime is missing - reinstall." }
         13 { Fail "data dir did not expand to an absolute path inside ${Distro}: $DataDir" }
+        14 { Fail "the backend's process ended before it was running inside $Distro. Start the app again; if it keeps happening, look in $DataDir/backend-stderr.log" }
         default { Fail "start-backend.sh failed (exit $LASTEXITCODE)." }
     }
 }
@@ -508,29 +523,43 @@ function Wait-ForHealthy([int]$TimeoutSec) {
     # A poll about every $HealthPollMs (Q21; it was one a second while the
     # backend listens within 20 ms). The file is read again every time: until
     # the new backend writes its own, it can still be a dead one's.
-    # For the first 10 s a port has to accept within 50 ms before it is asked
-    # for its health (Test-PortOpen says why); after that Test-Health alone
-    # decides, as it always did, so a very slow machine still gets there.
+    # For the first 3 s after the file names a port, that port has to accept a
+    # connect before it is asked for its health (Test-PortOpen says why); after
+    # that Test-Health alone decides, as it always did. Counted per port: a
+    # dead one's seconds do not count for the new backend's.
     $sw = [System.Diagnostics.Stopwatch]::StartNew()
+    $portClock = [System.Diagnostics.Stopwatch]::StartNew()
+    $port = 0
+    $connects = New-Object System.Collections.ArrayList
     $polls = 0
     $dots = 0
-    while ($sw.Elapsed.TotalSeconds -lt $TimeoutSec) {
-        $pollStart = $sw.ElapsedMilliseconds
-        $polls++
-        $info = Read-RuntimeInfo
-        if ($info -and
-            ($sw.Elapsed.TotalSeconds -gt 10 -or (Test-PortOpen -Port $info.Port -TimeoutMs 50)) -and
-            (Test-Health -Port $info.Port)) {
-            Write-Host ''
-            Write-LaunchStep 'wait until the backend is healthy' $sw "healthy after $polls polls"
-            return $info
+    try {
+        while ($sw.Elapsed.TotalSeconds -lt $TimeoutSec) {
+            $pollStart = $sw.ElapsedMilliseconds
+            $polls++
+            $info = Read-RuntimeInfo
+            if ($info -and $info.Port -ne $port) {
+                $port = $info.Port
+                $portClock.Restart()
+                foreach ($connect in $connects) { $connect.Client.Close() }
+                $connects.Clear()
+            }
+            if ($info -and
+                ($portClock.Elapsed.TotalSeconds -gt 3 -or (Test-PortOpen -Port $port -TimeoutMs 50 -Connects $connects)) -and
+                (Test-Health -Port $port)) {
+                Write-Host ''
+                Write-LaunchStep 'wait until the backend is healthy' $sw "healthy after $polls polls"
+                return $info
+            }
+            if ($sw.Elapsed.TotalSeconds -ge $dots) {
+                Write-Host -NoNewline '.'
+                $dots++
+            }
+            $rest = $HealthPollMs - ($sw.ElapsedMilliseconds - $pollStart)
+            if ($rest -gt 0) { Start-Sleep -Milliseconds $rest }
         }
-        if ($sw.Elapsed.TotalSeconds -ge $dots) {
-            Write-Host -NoNewline '.'
-            $dots++
-        }
-        $rest = $HealthPollMs - ($sw.ElapsedMilliseconds - $pollStart)
-        if ($rest -gt 0) { Start-Sleep -Milliseconds $rest }
+    } finally {
+        foreach ($connect in $connects) { $connect.Client.Close() }
     }
     Write-Host ''
     Write-LaunchStep 'wait until the backend is healthy' $sw "gave up after $polls polls"
