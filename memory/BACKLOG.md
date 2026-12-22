@@ -336,6 +336,18 @@ pass or a test-engineer brief, not a feature.
 - [ ] The early-exit verdict (`earlyExitLine`, D6) compares wall-clock times (`record.at - Date.parse(createdAt)`); on this WSL machine the wall clock steps back ~1 s every ~30 s (D9 P1 gate measured 23 steps in 12 min), so a verdict near `EARLY_EXIT_MS` can be off by ~1 s. A monotonic stamp (`performance.now()` kept beside `createdAt`) would fix it; the test was widened to 6 s.
 - [ ] One unexplained single failure of `sessions-resume-live` 'a non-claude command carrying the same --resume argv is never touched by the gate' during the gate (log not kept) — watch for a repeat.
 
+## From the terminal check of 2026-12-22
+
+- [ ] **A click on the tab that is already active takes the keyboard off the
+  terminal**: focus stays on the tab, typing goes nowhere until you click the
+  pane. `setActiveView` (`web/src/state-views.ts`) does nothing for the active
+  view.
+- [ ] **Shell output can vanish after a reload when the pane was resized**: the
+  replay holds bash's redraw codes from the narrower width, and at the new
+  width they erase real lines.
+- [ ] **Claude's trust dialog shows `Working`** instead of `Waiting for you`:
+  there is no turn state before the first turn.
+
 ## Done — archive (moved out of the list above on 2026-09-23 and 2026-11-22)
 
 Ticked items, grouped under the heading they sat under. History, not work:

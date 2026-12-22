@@ -365,6 +365,21 @@ test('watcher: a snapshot appearing in the directory is reported with its sessio
   }
 });
 
+test('watcher: a snapshot that was already there is reported at start, without a new write', async () => {
+  // A restarted backend adopts sessions whose status line may not write again
+  // for hours: Claude Code writes only when the content changes.
+  const w = await makeWatcher();
+  try {
+    await writeSnapshot(w.dir, 'sess-idle.json', { v: 1, at: Date.now(), model: 'Opus 5' });
+    w.watcher.start((id, telemetry, transcript) => w.seen.push({ id, telemetry, transcript }));
+    await waitForSeen(w.seen, 1);
+    assert.equal(w.seen[0]?.id, 'sess-idle');
+    assert.equal(w.seen[0]?.telemetry.model, 'Opus 5');
+  } finally {
+    await w.cleanup();
+  }
+});
+
 test('watcher: a filename that is not a session id NEVER reaches the callback', async () => {
   const w = await makeWatcher();
   try {
@@ -641,7 +656,7 @@ test('watcher #read: a FIFO named like a snapshot never blocks the watcher', asy
   }
 });
 
-test('watcher: stop() clears the pending debounce — a restart never delivers the old write', async () => {
+test('watcher: stop() clears the pending debounce — a restart never delivers the old write twice', async () => {
   const w = await makeWatcher();
   try {
     w.watcher.start((id, telemetry, transcript) => w.seen.push({ id, telemetry, transcript }));
@@ -652,16 +667,18 @@ test('watcher: stop() clears the pending debounce — a restart never delivers t
     // A restart (index.ts does exactly this across a backend restart) installs a
     // NEW callback. The timer from before stop() must be gone, not merely
     // ignored: whatever it would deliver describes the run that ended.
+    // The new start reads the file once itself, so a surviving timer shows as a
+    // SECOND delivery.
     const later: Seen[] = [];
     w.watcher.start((id, telemetry, transcript) => later.push({ id, telemetry, transcript }));
     await sleep(PAST_DEBOUNCE_MS);
-    assert.equal(later.length, 0, 'nothing left over from before stop() fires into the new callback');
+    assert.deepEqual(later.map((s) => s.id), ['sess-stale'], 'read once by the new start, and nothing left over from before stop()');
     assert.equal(w.seen.length, 0, 'and nothing reached the old one either');
 
     // Control: the restarted watcher does report a fresh write.
     await writeSnapshot(w.dir, 'sess-fresh.json', { v: 1, at: Date.now(), model: 'Opus 5' });
-    await waitForSeen(later, 1);
-    assert.equal(later[0]?.id, 'sess-fresh');
+    await waitForSeen(later, 2);
+    assert.equal(later[1]?.id, 'sess-fresh');
   } finally {
     await w.cleanup();
   }

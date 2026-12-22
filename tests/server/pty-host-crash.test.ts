@@ -122,6 +122,12 @@ before(async () => {
     writeFileSync(join(world.dataDir, dir, `${world.ticker}.json`), '{}\n');
     writeFileSync(join(world.dataDir, dir, `${NOT_HELD}.json`), '{}\n');
   }
+  // What an idle Claude session's status line wrote before the crash; nothing
+  // writes it again.
+  writeFileSync(
+    join(world.dataDir, 'statusline-snapshots', `${world.bell}.json`),
+    JSON.stringify({ v: 1, at: Date.now(), model: 'Opus 5', branch: 'main' }),
+  );
   world.second = await startTestServer({ dataDir: world.dataDir, ptyHost: 'socket' });
 });
 
@@ -148,6 +154,15 @@ test('the new backend lists the same session ids, the running ones still running
     'every session the pty-host kept is adopted, under its own id',
   );
   assert.equal(sessions.find((s) => s.id === world.ticker)?.status, 'running');
+});
+
+test('an adopted session that stays idle still has its status bar', async () => {
+  const telemetry = await waitUntil(
+    async () => (await listed()).find((s) => s.id === world.bell)?.telemetry,
+    'the telemetry of the adopted session',
+  );
+  assert.equal(telemetry.model, 'Opus 5');
+  assert.equal(telemetry.branch, 'main');
 });
 
 test('an adopted session is the same process: the pid it printed is the pid the backend adopted', async () => {

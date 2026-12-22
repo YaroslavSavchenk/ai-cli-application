@@ -1,0 +1,40 @@
+---
+type: log
+created: 2026-12-22
+updated: 2026-12-22
+tags: [quality, q18, claude-code, updates, verify-terminal, telemetry]
+---
+# 2026-12-22 — Q18: Claude Code always current; 2.1.356 verified
+
+Decision: [[q18-claude-code-always-latest]]. Spec
+`.claude/plans/quality/PLAN-Q18.md`, landed as `7200dbf`.
+
+## Done
+
+- Server `claude-update.ts` + `claude-install.ts`, browser `session-start.ts`
+  (the one door for every launch and resume) and `runtime-poll.ts`.
+- `/verify-terminal` 1–10 and 12 pass on a dev backend; `testedUpTo` 2.1.356
+  after real sessions with Opus 5.6 and Sonnet 5.6: flags, all four modes,
+  permission prompt, resume, status line, turn state, agents table.
+
+## Found by the check
+
+- **An idle Claude session lost its turn state and status bar after every
+  restart, update or crash** (since D9 P4): the telemetry watcher reported only
+  changes, and an idle session changes nothing. `TelemetryWatcher.start` now
+  reads what is on disk. The restart tests missed it because their sessions
+  never had a snapshot.
+- Three small ones, not new: [[BACKLOG]] § From the terminal check of
+  2026-12-22.
+
+## Learned
+
+- `claude install` with `TERM=dumb` prints plain lines; killed halfway it leaves
+  a 0-byte version file and a working old version.
+- Two reds that looked like load were real or test bugs. Causing the timing on
+  purpose settles it faster than rerunning.
+
+## Open
+
+- User: check in DEV, then on Windows after the release: an update with an idle
+  Claude session open (check 11).

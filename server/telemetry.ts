@@ -230,7 +230,7 @@ export class TelemetryWatcher {
   #watcher: FSWatcher | undefined;
   #poll: NodeJS.Timeout | undefined;
   #debounce = new Map<string, NodeJS.Timeout>();
-  /** Last mtime the POLL path acted on, per id. Unused while fs.watch works. */
+  /** Last mtime a sweep acted on, per id. While fs.watch works only start() sweeps. */
   #seen = new Map<string, number>();
   #onChange:
     | ((id: string, telemetry: SessionTelemetry, transcript: string | undefined) => void)
@@ -243,7 +243,11 @@ export class TelemetryWatcher {
   }
 
   /**
-   * Begin watching. Safe to call on a directory that does not exist yet.
+   * Begin watching, and read what is already there: a session adopted after a
+   * restart or a crash (D9) has its snapshot on disk, and Claude Code writes a
+   * new one only when its content changes, so an idle session would stay without
+   * its status bar and its turn state until its next turn. Safe to call on a
+   * directory that does not exist yet.
    *
    * `transcript` (B7) is the same file's transcript path when it carried one
    * that survived transcriptFromSnapshot, undefined otherwise — a second fact
@@ -281,6 +285,7 @@ export class TelemetryWatcher {
       this.#log('debug', `cannot watch ${this.#dir} (${describeError(err)}); polling every ${POLL_MS}ms`);
       this.#startPolling();
     }
+    this.#sweep();
   }
 
   /** Stop watching and drop every pending debounce. Idempotent. */
@@ -306,12 +311,12 @@ export class TelemetryWatcher {
 
   #startPolling(): void {
     if (this.#poll !== undefined) return;
-    this.#poll = setInterval(() => this.#pollOnce(), POLL_MS);
+    this.#poll = setInterval(() => this.#sweep(), POLL_MS);
     this.#poll.unref();
   }
 
   /** One readdir+mtime sweep. A missing directory is normal here, not an error. */
-  #pollOnce(): void {
+  #sweep(): void {
     if (this.#stopped) return;
     let names: string[];
     try {

@@ -73,7 +73,7 @@ test('the watch probes in the sessions’ environment, and GET /api/tools pokes 
         version: '2.1.280',
         compat: 'ok',
         min: '2.1.263',
-        testedUpTo: '2.1.325',
+        testedUpTo: '2.1.356',
         update: { state: 'off', latest: null, error: null },
       },
       'CLAUDECODE is stripped from the probe, as from a session',
