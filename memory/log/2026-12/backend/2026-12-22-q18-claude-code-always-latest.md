@@ -34,6 +34,15 @@ Decision: [[q18-claude-code-always-latest]]. Spec
 - Two reds that looked like load were real or test bugs. Causing the timing on
   purpose settles it faster than rerunning.
 
+- The first CI run on `main` was red: GitHub's runner hands its own pipes down
+  to every process, so a test for leaked pipes must first list what it already
+  holds itself. Rehearse with `exec 142< <(sleep 50)` around the test.
+- Switching branches gives `package-lock.json` a new mtime, and the restart
+  check then says "Dependencies changed": run `npm install` once.
+- This machine's WSL clock stepped back 2.5 s every 30 s that evening
+  (`journalctl`: "Clock change detected"): reds about timestamps here, none in
+  CI. Measure wall clock against monotonic before blaming the code.
+
 ## Open
 
 - User: check in DEV, then on Windows after the release: an update with an idle

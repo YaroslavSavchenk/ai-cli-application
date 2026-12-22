@@ -25,7 +25,7 @@ const TOKEN = 'TOKEN-OF-THIS-PAGE';
 
 /** The boot check's own text, out of one page. */
 function checkOf(page: string): string {
-  const scripts = [...readSource('web', page).matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => m[1] as string);
+  const scripts = [...readSource('web', page).matchAll(/<script\b[^>]*>([\s\S]*?)<\/script\b[^>]*>/gi)].map((m) => m[1] as string);
   const found = scripts.filter((s) => s.includes('/api/client-log'));
   assert.equal(found.length, 1, `${page} holds exactly one boot check`);
   return found[0] as string;

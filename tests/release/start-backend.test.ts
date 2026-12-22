@@ -43,18 +43,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import {
-  chmod,
-  copyFile,
-  lstat,
-  mkdir,
-  readFile,
-  readdir,
-  realpath,
-  rm,
-  symlink,
-  writeFile,
-} from 'node:fs/promises';
+import { chmod, copyFile, lstat, mkdir, readFile, readdir, readlink, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { projectRoot, waitUntil, sleep, makeTempDir, onPath, withDeadline, SKIP_IF_ROOT } from '../helpers/helpers.ts';
 
@@ -695,6 +684,11 @@ test('start-backend: a new process that hangs is exit 14 too, and starts no back
 
 test('start-backend: the backend holds none of the script pipes', { skip: stderrSkip || (onPath('readlink') === null && 'readlink not on PATH') }, async () => {
   // One that leaks keeps the wsl.exe call (and so the launcher) waiting on it.
+  // What this process already holds before the start is not the script's: a CI
+  // runner hands its own pipes down to everything it runs.
+  const inherited = new Set(
+    await Promise.all((await readdir('/proc/self/fd')).map((fd) => readlink(`/proc/self/fd/${fd}`).catch(() => ''))),
+  );
   const app = await makeTalkingApp('');
   try {
     const node = join(app.versionDir, 'node', 'bin', 'node');
@@ -709,7 +703,7 @@ test('start-backend: the backend holds none of the script pipes', { skip: stderr
     assert.equal(m['fd2'], join(dataDir, STDERR), 'stderr');
     const fds = Object.entries(m).filter(([k]) => /^fd\d+$/.test(k));
     assert.ok(fds.length >= 3, JSON.stringify(m));
-    assert.deepEqual(fds.filter(([, to]) => /^(pipe|socket):/.test(to)), [], 'a pipe or socket leaked into the backend');
+    assert.deepEqual(fds.filter(([, to]) => /^(pipe|socket):/.test(to) && !inherited.has(to)), [], 'a pipe or socket leaked into the backend');
   } finally {
     await rm(app.root, { recursive: true, force: true });
   }

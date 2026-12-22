@@ -348,6 +348,13 @@ pass or a test-engineer brief, not a feature.
 - [ ] **Claude's trust dialog shows `Working`** instead of `Waiting for you`:
   there is no turn state before the first turn.
 
+- [ ] **The agents watcher can read ONE poll through a swapped parent**: a
+  transcript folder replaced by a symlink between the poll's check and its open
+  is read once and refused from the next poll on (seen once in
+  `tests/server/agents-turn.test.ts` "a PARENT directory swapped…", 12 of 12
+  green after). Only a process of the same user can do it, and it only gains a
+  wrong turn word. Fix: open first, then check where the open file lies.
+
 ## Done — archive (moved out of the list above on 2026-09-23 and 2026-11-22)
 
 Ticked items, grouped under the heading they sat under. History, not work:
