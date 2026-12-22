@@ -3,8 +3,9 @@ config-common.ps1 - shared distro / repo-path resolution for the launcher.
 
 Dot-sourced by launch.ps1 and make-shortcut.ps1 so the two can never
 disagree about which distro and which clone they are talking about. Also
-the one home of the backend's default data dir and of which Windows-side
-folder a launch's native host owns (Test-AiSmDevInstance).
+the one home of the backend's default data dir, of which Windows-side folder
+a launch's native host owns (Test-AiSmDevInstance), and of writing
+launcher.log there (Write-AiSmLauncherLog).
 
 Why this exists: both scripts used to hardcode one machine's distro name and
 clone path, so a downloaded copy started the wrong repo in the wrong distro
@@ -106,7 +107,7 @@ function ConvertTo-AiSmScriptLine {
 # ======================== the Windows-side instance =========================
 # The native host keeps four things on the Windows side: the staged copy of
 # itself (clone launches only), the ready sentinel, host.log and its WebView2
-# profile. The installed app, and a clone launch on the DEFAULT backend data
+# profile; launch.ps1 keeps launcher.log beside them. The installed app, and a clone launch on the DEFAULT backend data
 # dir, keep them in %LOCALAPPDATA%\ai-session-manager\. A CLONE launch on any
 # OTHER data dir is a second instance - the dev flow runs AI_SM_DATA_DIR=
 # ~/.ai-session-manager-dev beside the installed app - and keeps them in
@@ -142,6 +143,99 @@ function Test-AiSmDevInstance {
     # profile, never a shared one. An installed launcher never is one.
     param([string]$DataDir, [string]$ScriptRoot)
     return ($ScriptRoot.StartsWith('\\') -and $DataDir -cne $AiSmDefaultDataDir)
+}
+
+# ============================== launcher.log ===============================
+# What a launch did, step by step with its durations, and every failure with
+# its reason (Q20, .claude/plans/PLAN-QUALITY.md): the silent launcher has no
+# console, so without this file an error is gone once its box is closed. Same
+# line shape as the backend's server.log - UTC ISO time with milliseconds,
+# [level], text. (Two clocks, though: Windows' here, the distro's there; they
+# can be seconds apart.) No URL, token or user path ever goes in:
+# ConvertTo-AiSmLogText.
+$AiSmLauncherLogName     = 'launcher.log'
+$AiSmLauncherLogMaxBytes = 1MB
+
+function ConvertTo-AiSmLogText {
+    # One log line's text. The first line of the message only (what follows in
+    # the launcher's messages is advice for the reader of the box), with every
+    # URL and path taken out. $Known is an array of @(value, label) pairs: the
+    # launcher's own folders, whose contents are ours, so
+    # '<data dir>/server.log' stays readable. A user's folder never belongs in
+    # it: what follows a label is kept.
+    # Every other path takes the REST OF THE LINE with it. It can hold spaces,
+    # quotes and brackets, so where it ends is a guess, and a guess that is
+    # short by one word is a leak. One exception, for Windows' own "Access to
+    # the path '...' is denied": a quoted path ends at the line's last quote
+    # that has no slash of either kind after it.
+    param([string]$Text, [object[]]$Known = @())
+
+    $line = ($Text -split '[\r\n]')[0]
+    # Invisible format characters (bidi marks among them) go, control
+    # characters and Unicode line separators become a space - first, so none of
+    # them can sit inside a path and hide it from the rules below.
+    $line = $line -replace '\p{Cf}', ''
+    $line = $line -replace '[\p{Cc}\p{Zl}\p{Zp}]', ' '
+
+    # Longest value first: one can be the start of another. Not when the name
+    # goes on ('/home/you/app' in '/home/you/app-two').
+    $labels = @()
+    $pairs = @($Known | Where-Object { $_[0] -and ([string]$_[0]).Length -ge 4 } |
+        Sort-Object { ([string]$_[0]).Length } -Descending)
+    foreach ($pair in $pairs) {
+        $labels += [regex]::Escape([string]$pair[1])
+        $line = [regex]::Replace($line, [regex]::Escape([string]$pair[0]) + '(?![\w-]|\.\w)',
+            [string]$pair[1], 'IgnoreCase')
+    }
+    # Where a path starts: C:\ C:/ \\server \rooted, and ~/ ~name/ /rooted. Not
+    # inside a word ('and/or') and not right after a label.
+    $apart   = if ($labels) { '(?<!\w|' + ($labels -join '|') + ')' } else { '(?<!\w)' }
+    $windows = '(?:[A-Za-z]:\\|\b[A-Za-z]:/|\\\\|' + $apart + '\\\S)'
+    $linux   = '(?:' + $apart + '(?:~[\w.-]*/|/\S))'
+    $line = $line -replace ('([''"])(?:' + $windows + '|' + $linux + ').*\1(?=(?:[\s.,;:)][^\\/]*)?$)'), '$1<path>$1'
+    $line = $line -replace ($windows + '.*'), '<path>'
+    # Before the Linux rule, which would take a URL's '//' for a path. An
+    # address counts without its scheme too, and so does any query string.
+    $line = $line -replace '\bfile:.*', '<url>'
+    $line = $line -replace '[A-Za-z][A-Za-z0-9+.-]*://\S+', '<url>'
+    $line = $line -replace '(?:\b\d{1,3}(?:\.\d{1,3}){3}\b|\blocalhost\b|\[[0-9A-Fa-f:.]*:[0-9A-Fa-f:.]*\])(?::\d+)?(?:[/?#]\S*)?', '<url>'
+    $line = $line -replace '[\w.-]+:\d+[/?#]\S*', '<url>'
+    $line = $line -replace '\S*\?\S*=\S*', '<url>'
+    $line = $line -replace ($linux + '.*'), '<path>'
+    if ($line.Length -gt 400) { $line = $line.Substring(0, 400) + '...' }
+    return $line
+}
+
+function Write-AiSmLauncherLog {
+    # Appends one line to <Dir>\launcher.log; over $AiSmLauncherLogMaxBytes the
+    # file first becomes launcher.log.1, replacing the older one; when that one
+    # cannot be replaced (read-only, say) the file is emptied instead, as the
+    # host does with host.log, so it never grows without limit. NEVER fails
+    # and never waits: a launch matters more than its log, so a full disk or a
+    # file another program holds costs the line and nothing else. .NET calls,
+    # not cmdlets: about a millisecond a line.
+    param([string]$Dir, [string]$Level, [string]$Text)
+
+    try {
+        if (-not $Dir) { return }
+        $file = [System.IO.Path]::Combine($Dir, $AiSmLauncherLogName)
+        try {
+            $info = New-Object System.IO.FileInfo $file
+            if ($info.Exists -and $info.Length -gt $AiSmLauncherLogMaxBytes) {
+                try {
+                    [System.IO.File]::Delete("$file.1")
+                    [System.IO.File]::Move($file, "$file.1")
+                } catch {
+                    [System.IO.File]::WriteAllText($file, '')
+                }
+            }
+        } catch { }
+        [void][System.IO.Directory]::CreateDirectory($Dir)
+        $stamp = [DateTime]::UtcNow.ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'",
+            [System.Globalization.CultureInfo]::InvariantCulture)
+        [System.IO.File]::AppendAllText($file, "$stamp [$Level] $Text`r`n",
+            (New-Object System.Text.UTF8Encoding $false))
+    } catch { }
 }
 
 function Get-AiSmFileConfig {

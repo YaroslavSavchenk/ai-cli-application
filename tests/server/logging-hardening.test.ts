@@ -23,7 +23,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { type IncomingMessage } from 'node:http';
 import type { Duplex } from 'node:stream';
-import { mkdirSync, readFileSync, realpathSync, statSync, truncateSync, writeFileSync } from 'node:fs';
+import { appendFileSync, mkdirSync, readFileSync, realpathSync, statSync, truncateSync, writeFileSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import {
@@ -250,7 +250,7 @@ test('createRefusalLimiter: N lines per window, then a counted suppression — a
   for (let i = 0; i < REFUSAL_LOG_MAX_PER_MINUTE + 5; i += 1) if (allow()) written += 1;
   assert.equal(written, REFUSAL_LOG_MAX_PER_MINUTE, 'exactly the budget is allowed through');
   assert.equal(lines.length, 1, 'the transition is announced ONCE, not per suppressed line');
-  assert.deepEqual(lines[0]?.[0], 'warn');
+  assert.equal(lines[0]?.[0], 'info', 'any web page can cause it: a warn would go to problems.log');
   assert.match(lines[0]?.[1] ?? '', /^suppressed refused request log lines: past 60 per minute/);
 
   // The next window: the previous one's total is stated, and the budget is back.
@@ -361,7 +361,8 @@ test('a rotation that CANNOT rename still keeps the log alive', () => {
       writeFileSync(join(gen, 'occupied'), 'x');
     }
     writeFileSync(file, '');
-    truncateSync(file, MAX_LOG_BYTES);
+    truncateSync(file, MAX_LOG_BYTES - 1);
+    appendFileSync(file, '\n'); // Ends in a line: a run of NULs at the end is trimmed (Q20).
 
     const log = createLogger(file, 'debug');
     assert.doesNotThrow(() => log('info', 'AFTER-FAILED-ROTATION'));

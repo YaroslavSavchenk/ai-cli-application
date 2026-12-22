@@ -42,6 +42,8 @@ import { GIT_READ_FAILED, runGitCapture } from '../../server/git.ts';
 import { CLONE_TIMEOUT_MS, ScaffoldError, cloneRepo, createLocalDir } from '../../server/scaffold.ts';
 import { drainMicrotasks, exists, makeTempDir, removeTempDir, spyTimeouts } from '../helpers/helpers.ts';
 
+const noLog = (): void => undefined;
+
 const TIMEOUT_MS = 1000;
 
 interface FakeChild {
@@ -179,7 +181,7 @@ test('scaffold git init: a spawn that throws synchronously rejects 500 `git is n
   });
   syncBuiltinESMExports();
   try {
-    await assert.rejects(createLocalDir(target, true), (err: unknown) => {
+    await assert.rejects(createLocalDir(target, true, noLog), (err: unknown) => {
       assert.ok(err instanceof ScaffoldError, `a ScaffoldError, got ${String(err)}`);
       assert.equal(err.status, 500);
       assert.equal(err.message, 'git is not available');
@@ -295,7 +297,7 @@ test('scaffold git init: argv only, no shell, stdio ignored, no prompt — and S
   t.mock.timers.enable({ apis: ['setTimeout'] });
   let error: unknown;
   let done = false;
-  const settled = createLocalDir(target, true).catch((err: unknown) => {
+  const settled = createLocalDir(target, true, noLog).catch((err: unknown) => {
     error = err;
     done = true;
   });
@@ -336,7 +338,7 @@ test('scaffold git clone: `--` stands before the url and the dest, and the clone
   t.mock.timers.enable({ apis: ['setTimeout'] });
   let error: unknown;
   let done = false;
-  const settled = cloneRepo(url, dest).catch((err: unknown) => {
+  const settled = cloneRepo(url, dest, noLog).catch((err: unknown) => {
     error = err;
     done = true;
   });
@@ -370,7 +372,7 @@ test('scaffold git init: no git on the PATH rejects 500 `git is not installed` a
   // makes the lookup of `git` fail with ENOENT, for real.
   process.env['PATH'] = emptyBin;
   try {
-    await assert.rejects(createLocalDir(target, true), (err: unknown) => {
+    await assert.rejects(createLocalDir(target, true, noLog), (err: unknown) => {
       assert.ok(err instanceof ScaffoldError, `a ScaffoldError, got ${String(err)}`);
       assert.equal(err.status, 500);
       assert.equal(err.message, 'git is not installed', 'ENOENT is named as a missing git');

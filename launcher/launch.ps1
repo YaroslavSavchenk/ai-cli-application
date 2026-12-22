@@ -66,6 +66,11 @@ before first use - and the pid from runtime.json (validated as an integer).
 
 This script never runs `wsl.exe --shutdown`, `wsl.exe -t`, or anything else
 that terminates the distro or WSL processes it did not start.
+
+Log: every launch writes its steps with their durations, and every failure,
+warning box and fall-through to the browser with its reason, to launcher.log
+in that same Windows-side folder (Q20; Write-LaunchLog below). -Status only
+reads, so it writes nothing.
 #>
 [CmdletBinding()]
 param(
@@ -98,7 +103,34 @@ $DefaultRepoPath = ''
 # Seconds to wait for runtime.json + health after starting the backend
 # (must absorb a cold WSL boot).
 $StartTimeoutSec = 90
+# How long one poll of Wait-ForHealthy takes, the wsl.exe call included.
+$HealthPollMs = 100
 # ===========================================================================
+
+$launchClock = [System.Diagnostics.Stopwatch]::StartNew()
+# launcher.log's folder and the values to take out of its lines; both are set
+# once config-common.ps1 is loaded. Without a folder nothing is written.
+$launchLogDir   = ''
+$launchLogKnown = @()
+
+function Write-LaunchLog([string]$Level, [string]$Message) {
+    if (-not $launchLogDir) { return }
+    # The catch is for the text: the write itself never throws.
+    try {
+        Write-AiSmLauncherLog -Dir $launchLogDir -Level $Level -Text (
+            ConvertTo-AiSmLogText -Text $Message -Known $launchLogKnown)
+    } catch { }
+}
+
+function Write-LaunchStep([string]$Step, [System.Diagnostics.Stopwatch]$Clock, [string]$Outcome) {
+    Write-LaunchLog 'info' "step $Step`: $($Clock.ElapsedMilliseconds) ms ($Outcome)"
+}
+
+function Write-LaunchWarning([string]$Message) {
+    # Something went wrong and the launch goes on without it.
+    Write-Host $Message
+    Write-LaunchLog 'warn' $Message
+}
 
 function Show-ErrorBox([string]$Message) {
     # -Silent runs with no visible console (wscript.exe > hidden powershell),
@@ -130,6 +162,8 @@ function Show-ErrorBox([string]$Message) {
 
 function Fail([string]$Message) {
     Write-Host "ERROR: $Message" -ForegroundColor Red
+    # Before the box: that one waits for the user.
+    Write-LaunchLog 'error' "failed after $($launchClock.ElapsedMilliseconds) ms: $Message"
     if ($Silent) { Show-ErrorBox $Message }
     exit 1
 }
@@ -138,6 +172,7 @@ function Show-WarningBox([string]$Message) {
     # Non-fatal counterpart of Show-ErrorBox for the silent path: the launch
     # continues, so the popup auto-dismisses after 15 s instead of waiting
     # forever. Same test hook as Show-ErrorBox.
+    Write-LaunchLog 'warn' "warning box: $Message"
     if ($env:AI_SM_MSGBOX_TEST -eq '1') {
         Write-Host "MSGBOX-SUPPRESSED-WARN: $Message"
         return
@@ -149,6 +184,12 @@ function Show-WarningBox([string]$Message) {
     } catch { }
 }
 
+trap {
+    # An error nothing below expected. The silent launcher used to die (or go
+    # on half-done) without a word; now it is a failed launch like any other.
+    Fail "Unexpected error in launch.ps1, line $($_.InvocationInfo.ScriptLineNumber): $($_.Exception.Message)"
+}
+
 # --- Resolve distro + app path (env -> config file -> location -> defaults) --
 
 $commonPs1 = Join-Path $PSScriptRoot 'config-common.ps1'
@@ -158,9 +199,29 @@ if (-not (Test-Path -LiteralPath $commonPs1)) {
 . $commonPs1
 
 # A clone launch on any data dir but the default is a second instance with its
-# own Windows-side folder as well (Test-AiSmDevInstance, used in
-# Open-NativeHost).
+# own Windows-side folder as well (Test-AiSmDevInstance in config-common.ps1):
+# ai-session-manager-dev\ for a clone launch on a non-default data dir - its own
+# staged copy, sentinel, logs and WebView2 profile, so a dev window never joins
+# the installed app's browser process - else ai-session-manager\.
 $DataDir = if ($env:AI_SM_DATA_DIR) { $env:AI_SM_DATA_DIR } else { $AiSmDefaultDataDir }
+$devInstance  = Test-AiSmDevInstance -DataDir $DataDir -ScriptRoot $PSScriptRoot
+$instanceName = if ($devInstance) { $AiSmWindowsDevDataName } else { $AiSmWindowsDataName }
+$localAppData = [Environment]::GetFolderPath('LocalApplicationData')
+
+if (-not $Status) {
+    # AI_SM_LAUNCHER_LOG_DIR is a test hook, like AI_SM_MSGBOX_TEST: a test
+    # that makes a launch fail must not write into a real instance's log.
+    $launchLogDir = if ($env:AI_SM_LAUNCHER_LOG_DIR) { $env:AI_SM_LAUNCHER_LOG_DIR } else { Join-Path $localAppData $instanceName }
+    $launchLogKnown = @(
+        @($PSScriptRoot, '<launcher>'), @($DataDir, '<data dir>'))
+    # How long Windows took to get here is part of what the user waits for.
+    # Only when this process was started for the launch: in a console that has
+    # been open for an hour the number would mean nothing.
+    $upMs = [int64]([DateTime]::Now - [System.Diagnostics.Process]::GetCurrentProcess().StartTime).TotalMilliseconds - $launchClock.ElapsedMilliseconds
+    $upText = if ($upMs -ge 0 -and $upMs -lt 30000) { "; PowerShell took $upMs ms to start" } else { '' }
+    $modeText = if (-not $Stop) { if ($Silent) { 'silent launch' } else { 'launch' } } else { 'stop' }
+    Write-LaunchLog 'info' "$modeText started ($instanceName)$upText"
+}
 
 # -ConfigDir: the installed launcher reads launcher-config.json from its own
 # folder. A corrupt one THROWS out of Resolve-AiSmConfig rather than falling
@@ -173,6 +234,7 @@ try {
 }
 $Distro   = $smConfig.Distro
 $RepoPath = $smConfig.RepoPath
+$launchLogKnown += , @($RepoPath, '<app>')
 if (-not $Distro -or -not $RepoPath) { Fail (Get-AiSmNoConfigMessage -ConfigDir $PSScriptRoot) }
 if (-not $Silent) { Write-Host (Format-AiSmConfigLine $smConfig) }
 
@@ -209,7 +271,9 @@ function Get-DistroList {
     @($list | ForEach-Object { ($_ -replace "`0", '').Trim() } | Where-Object { $_ })
 }
 
+$stepClock = [System.Diagnostics.Stopwatch]::StartNew()
 $installedDistros = Get-DistroList
+Write-LaunchStep 'list the distros' $stepClock "$($installedDistros.Count) found"
 if ($installedDistros -notcontains $Distro) {
     # An exact match is silent (the derived distro names an installed one
     # exactly, so day-to-day launches print nothing here). A generic name
@@ -401,14 +465,31 @@ function Test-Health([int]$Port) {
     }
 }
 
+function Test-PortOpen([int]$Port, [int]$TimeoutMs) {
+    # Whether something accepts on the port within $TimeoutMs. For the poll
+    # loop below: Windows answers a connect to a closed local port only after
+    # retrying it for about two seconds, so Test-Health on a port that opens a
+    # moment later (or on a stale runtime.json's dead one) costs far more than
+    # the poll itself.
+    $client = New-Object System.Net.Sockets.TcpClient
+    try {
+        return ($client.ConnectAsync('127.0.0.1', $Port).Wait($TimeoutMs) -and $client.Connected)
+    } catch {
+        return $false
+    } finally {
+        $client.Close()
+    }
+}
+
 function Start-Backend {
     # start-backend.sh (in the repo, Linux side) resolves a Node >= 24
     # (loading nvm explicitly - invisible to non-interactive login shells),
-    # then runs `setsid --fork nohup node server/index.ts` (foreground, all
-    # stdio on /dev/null) so the server is reparented into its own session
+    # then runs `setsid --fork nohup node server/index.ts` (foreground, no
+    # stdio of ours) so the server is reparented into its own session
     # before wsl.exe exits - `&`-backgrounded children get killed with the
     # interop session on current WSL2. The server does its own logging to
-    # $DataDir/server.log.
+    # $DataDir/server.log; what it says before that log exists is in
+    # $DataDir/backend-stderr.log.
     Write-Host "Starting backend in '$Distro' (repo: $RepoPath)..."
     & wsl.exe -d $Distro -- bash -lc "$RepoPath/launcher/start-backend.sh $DataDir"
     # Every failure goes through Fail so -Silent surfaces it as a message
@@ -424,17 +505,35 @@ function Start-Backend {
 }
 
 function Wait-ForHealthy([int]$TimeoutSec) {
+    # A poll about every $HealthPollMs (Q21; it was one a second while the
+    # backend listens within 20 ms). The file is read again every time: until
+    # the new backend writes its own, it can still be a dead one's.
+    # For the first 10 s a port has to accept within 50 ms before it is asked
+    # for its health (Test-PortOpen says why); after that Test-Health alone
+    # decides, as it always did, so a very slow machine still gets there.
     $sw = [System.Diagnostics.Stopwatch]::StartNew()
+    $polls = 0
+    $dots = 0
     while ($sw.Elapsed.TotalSeconds -lt $TimeoutSec) {
+        $pollStart = $sw.ElapsedMilliseconds
+        $polls++
         $info = Read-RuntimeInfo
-        if ($info -and (Test-Health -Port $info.Port)) {
+        if ($info -and
+            ($sw.Elapsed.TotalSeconds -gt 10 -or (Test-PortOpen -Port $info.Port -TimeoutMs 50)) -and
+            (Test-Health -Port $info.Port)) {
             Write-Host ''
+            Write-LaunchStep 'wait until the backend is healthy' $sw "healthy after $polls polls"
             return $info
         }
-        Write-Host -NoNewline '.'
-        Start-Sleep -Seconds 1
+        if ($sw.Elapsed.TotalSeconds -ge $dots) {
+            Write-Host -NoNewline '.'
+            $dots++
+        }
+        $rest = $HealthPollMs - ($sw.ElapsedMilliseconds - $pollStart)
+        if ($rest -gt 0) { Start-Sleep -Milliseconds $rest }
     }
     Write-Host ''
+    Write-LaunchStep 'wait until the backend is healthy' $sw "gave up after $polls polls"
     return $null
 }
 
@@ -481,7 +580,7 @@ function Write-RelaunchRecord([string]$InstanceDir) {
         $text = (Join-Path $PSScriptRoot 'launch.ps1') + "`n" + $DataDir + "`n"
         [System.IO.File]::WriteAllText($record, $text, (New-Object System.Text.UTF8Encoding $false))
     } catch {
-        Write-Host "Native host: could not write the relaunch record ($($_.Exception.Message)) - the in-window Restart will be unavailable."
+        Write-LaunchWarning "Native host: could not write the relaunch record ($($_.Exception.Message)) - the in-window Restart will be unavailable."
     }
 }
 
@@ -495,6 +594,7 @@ function Open-NativeHost([string]$Url) {
     # Two layouts hold the same exe: 'host\' beside the scripts (what the
     # Windows Setup installs) and 'host\build\' (what build-host.ps1 produces
     # in a developer clone). First one that exists wins.
+    $sw = [System.Diagnostics.Stopwatch]::StartNew()
     $srcDir = $null
     foreach ($candidate in @((Join-Path $PSScriptRoot 'host'), (Join-Path $PSScriptRoot 'host\build'))) {
         if (Test-Path -LiteralPath (Join-Path $candidate 'AiSessionManagerHost.exe')) {
@@ -502,26 +602,21 @@ function Open-NativeHost([string]$Url) {
             break
         }
     }
-    if (-not $srcDir) { return $false }
+    if (-not $srcDir) {
+        Write-LaunchWarning 'Native host not found next to the launcher - using the Edge --app fallback.'
+        return $false
+    }
     if (-not (Test-WebView2Runtime)) {
-        Write-Host 'WebView2 runtime not detected - using the Edge --app fallback.'
+        Write-LaunchWarning 'WebView2 runtime not detected - using the Edge --app fallback.'
         return $false
     }
 
-    # The Windows folder this launch's host owns (Test-AiSmDevInstance in
-    # config-common.ps1): ai-session-manager-dev\ for a clone launch on a
-    # non-default data dir - its own staged copy, sentinel, host.log and
-    # WebView2 profile, so a dev window never joins the installed app's
-    # browser process - else the installed app's ai-session-manager\. The
-    # host is told with the one fixed switch and derives the same folder
-    # itself; no path on its command line - the relaunch record
-    # (Write-RelaunchRecord) is the one file it reads a path from, and only
-    # for Restart.
-    $devInstance   = Test-AiSmDevInstance -DataDir $DataDir -ScriptRoot $PSScriptRoot
-    $instanceName  = if ($devInstance) { $AiSmWindowsDevDataName } else { $AiSmWindowsDataName }
-    $hostArgs      = @($Url)
+    # The host is told which Windows folder is its own ($instanceName, settled
+    # above) with the one fixed switch and derives the same folder itself; no
+    # path on its command line - the relaunch record (Write-RelaunchRecord) is
+    # the one file it reads a path from, and only for Restart.
+    $hostArgs = @($Url)
     if ($devInstance) { $hostArgs += $AiSmHostDevSwitch }
-    $localAppData  = [Environment]::GetFolderPath('LocalApplicationData')
     $readySentinel = Join-Path (Join-Path $localAppData $instanceName) 'host-ready'
 
     if ($PSScriptRoot -and -not $PSScriptRoot.StartsWith('\\')) {
@@ -553,31 +648,36 @@ function Open-NativeHost([string]$Url) {
                 Unblock-File -LiteralPath $target -ErrorAction SilentlyContinue
             }
         } catch {
-            Write-Host "Native host: could not stage a local copy ($($_.Exception.Message)) - using the Edge --app fallback."
+            Write-LaunchWarning "Native host: could not stage a local copy ($($_.Exception.Message)) - using the Edge --app fallback."
             return $false
         }
     }
-    if (-not (Test-Path -LiteralPath $hostExe)) { return $false }
+    if (-not (Test-Path -LiteralPath $hostExe)) {
+        Write-LaunchWarning 'Native host: its staged copy is missing - using the Edge --app fallback.'
+        return $false
+    }
 
     Write-RelaunchRecord -InstanceDir (Join-Path $localAppData $instanceName)
+
+    Write-LaunchStep 'prepare the window program' $sw 'in place'
 
     # Delete any stale sentinel so we only ever trust one written by THIS launch.
     Remove-Item -LiteralPath $readySentinel -Force -ErrorAction SilentlyContinue
 
+    $sw = [System.Diagnostics.Stopwatch]::StartNew()
     try {
         # $Url (validated by the caller as http://127.0.0.1:<port>/) and, for
         # a second instance, the fixed switch: the only strings on the command
         # line, neither with a space in it.
         $p = Start-Process -FilePath $hostExe -ArgumentList $hostArgs -PassThru -ErrorAction Stop
     } catch {
-        Write-Host "Native host failed to start ($($_.Exception.Message)) - using the Edge --app fallback."
+        Write-LaunchWarning "Native host failed to start ($($_.Exception.Message)) - using the Edge --app fallback."
         return $false
     }
 
     # Probe up to ~8 s for the fresh ready-sentinel (pid must match), the host
     # exiting (init failure -> non-zero), or timeout.
     $ready = $false
-    $sw = [System.Diagnostics.Stopwatch]::StartNew()
     while ($sw.Elapsed.TotalSeconds -lt 8) {
         if (Test-Path -LiteralPath $readySentinel) {
             $raw = (Get-Content -LiteralPath $readySentinel -ErrorAction SilentlyContinue | Select-Object -First 1)
@@ -588,18 +688,21 @@ function Open-NativeHost([string]$Url) {
             }
         }
         if ($p.HasExited) { break }
-        Start-Sleep -Milliseconds 200
+        Start-Sleep -Milliseconds 50
     }
 
     if ($ready) {
+        Write-LaunchStep 'start the window until it is ready' $sw "ready, pid $($p.Id)"
         Write-Host "Native host window ready (pid $($p.Id))."
         return $true
     }
     if ($p.HasExited) {
-        Write-Host "Native host exited (code $($p.ExitCode)) without signaling ready - using the Edge --app fallback."
+        Write-LaunchWarning "Native host exited (code $($p.ExitCode)) without signaling ready - using the Edge --app fallback."
     } else {
-        Write-Host 'Native host did not signal ready within 8 s - stopping it and using the Edge --app fallback.'
-        try { Stop-Process -Id $p.Id -Force -ErrorAction Stop } catch { }
+        Write-LaunchWarning 'Native host did not signal ready within 8 s - stopping it and using the Edge --app fallback.'
+        try { Stop-Process -Id $p.Id -Force -ErrorAction Stop } catch {
+            Write-LaunchWarning "Native host: the window program (pid $($p.Id)) could not be stopped ($($_.Exception.Message))."
+        }
     }
     return $false
 }
@@ -635,41 +738,57 @@ function Open-UI([string]$Url) {
     # promote next\ before anything looks for the exe. Installed layout only -
     # a clone builds into host\build\, and a launcher on a \\wsl.localhost
     # path was never written to by a Setup. Never fails a launch (see
-    # Move-AiSmHostNext); a file still in use just stays in next\.
+    # Move-AiSmHostNext); a file still in use just stays in next\. Returns the
+    # words launcher.log ends the launch with.
     $installedHostDir = Join-Path $PSScriptRoot 'host'
     if ($PSScriptRoot -and -not $PSScriptRoot.StartsWith('\\') -and
         (Test-Path -LiteralPath $installedHostDir)) {
-        [void](Move-AiSmHostNext -HostDir $installedHostDir)
+        $promotion = Move-AiSmHostNext -HostDir $installedHostDir
+        if ($promotion -eq 'kept') {
+            Write-LaunchLog 'warn' 'the updated window program could not be put in place; it is tried again at the next launch'
+        } elseif ($promotion -eq 'promoted') {
+            Write-LaunchLog 'info' 'the updated window program was put in place'
+        }
     }
 
     # Tier 1: the native WebView2 host (owns its taskbar identity). Only used
     # when the built exe + the WebView2 runtime are both present, with real
     # failure detection; any failure falls through to the Edge tiers below.
-    if (Open-NativeHost $Url) { return }
+    if (Open-NativeHost $Url) { return 'the app window' }
 
     # Tier 2: Edge --app = chromeless app window (MVP shell; Tauri comes later).
+    # -ErrorAction Stop on every Start-Process: its failures are
+    # non-terminating on some PowerShell builds, which would silently skip the
+    # catch and leave the user without a window.
     $edge = Find-Edge
     if ($edge) {
-        Start-Process -FilePath $edge -ArgumentList "--app=$Url"
-        return
+        try {
+            Start-Process -FilePath $edge -ArgumentList "--app=$Url" -ErrorAction Stop
+            return 'an Edge window'
+        } catch {
+            Write-LaunchWarning "Edge failed to start ($($_.Exception.Message))."
+        }
     }
     try {
         # Last Edge attempt via the App Paths registration, if any.
-        # -ErrorAction Stop: Start-Process failures are non-terminating on
-        # some PowerShell builds, which would silently skip this catch.
         Start-Process -FilePath 'msedge.exe' -ArgumentList "--app=$Url" -ErrorAction Stop
-        return
+        return 'an Edge window'
     } catch {
-        Write-Host 'Edge not found - opening in the default browser instead.'
-        Start-Process $Url
-        if ($Silent) {
-            # Browser first, then the (auto-dismissing) explanation - the
-            # popup must never delay the actual launch.
-            Show-WarningBox ('Microsoft Edge was not found, so the app opened as a ' +
-                'regular tab in your default browser instead of its own window. ' +
-                'Everything works; install Edge to get the dedicated app window back.')
-        }
+        Write-LaunchWarning 'Edge not found - opening in the default browser instead.'
     }
+    try {
+        Start-Process $Url -ErrorAction Stop
+    } catch {
+        Fail "No window could be opened: the app window, Edge and the default browser all failed ($($_.Exception.Message))."
+    }
+    if ($Silent) {
+        # Browser first, then the (auto-dismissing) explanation - the
+        # popup must never delay the actual launch.
+        Show-WarningBox ('Microsoft Edge was not found, so the app opened as a ' +
+            'regular tab in your default browser instead of its own window. ' +
+            'Everything works; install Edge to get the dedicated app window back.')
+    }
+    return 'a browser tab'
 }
 
 # --- Modes -----------------------------------------------------------------
@@ -703,6 +822,7 @@ if ($Stop) {
         exit 0
     }
     Write-Host "Stopping backend pid $($info.ServerPid) (port $($info.Port))..."
+    Write-LaunchLog 'info' "stopping backend pid $($info.ServerPid)"
     Invoke-InDistro @('kill', '-TERM', "$($info.ServerPid)")
     if ($LASTEXITCODE -ne 0) {
         $stale = Remove-StaleRuntimeFile -ServerPid $info.ServerPid
@@ -735,8 +855,16 @@ if ($Stop) {
 
 # --- Default flow: attach-or-start, then open the UI -----------------------
 
+$stepClock = [System.Diagnostics.Stopwatch]::StartNew()
 $info = Read-RuntimeInfo
-if ($info -and (Test-Health -Port $info.Port)) {
+Write-LaunchStep 'read the runtime info' $stepClock $(if ($info) { 'found' } else { 'none' })
+$healthy = $false
+if ($info) {
+    $stepClock.Restart()
+    $healthy = Test-Health -Port $info.Port
+    Write-LaunchStep 'health check' $stepClock $(if ($healthy) { 'healthy' } else { 'no answer: a stale file' })
+}
+if ($healthy) {
     Write-Host "Backend already running and healthy (pid $($info.ServerPid), port $($info.Port))."
 } else {
     if ($info) {
@@ -744,11 +872,13 @@ if ($info -and (Test-Health -Port $info.Port)) {
     } else {
         Write-Host 'Backend is not running - starting it.'
     }
+    $stepClock.Restart()
     Start-Backend
+    Write-LaunchStep 'start-backend' $stepClock 'started'
     Write-Host -NoNewline "Waiting for backend (up to $StartTimeoutSec s; the first start after a Windows boot is the slowest)"
     $info = Wait-ForHealthy -TimeoutSec $StartTimeoutSec
     if (-not $info) {
-        Fail "Backend did not become healthy within $StartTimeoutSec s. Check the log inside '$Distro': $DataDir/server.log"
+        Fail "Backend did not become healthy within $StartTimeoutSec s. Check the logs inside '$Distro': $DataDir/server.log and $DataDir/backend-stderr.log"
     }
     Write-Host "Backend healthy (pid $($info.ServerPid), port $($info.Port))."
 }
@@ -756,8 +886,10 @@ if ($info -and (Test-Health -Port $info.Port)) {
 $url = "http://127.0.0.1:$($info.Port)/"
 if ($NoBrowser) {
     Write-Host "-NoBrowser: UI not opened. URL: $url"
+    $opened = 'nothing (-NoBrowser)'
 } else {
     Write-Host "Opening $url"
-    Open-UI $url
+    $opened = Open-UI $url
 }
+Write-LaunchLog 'info' "launch done in $($launchClock.ElapsedMilliseconds) ms, opened $opened"
 exit 0

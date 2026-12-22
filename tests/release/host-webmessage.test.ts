@@ -69,15 +69,17 @@ const region = (() => {
 // --- the channel is opened where it is read --------------------------------
 
 test('host: IsWebMessageEnabled is set explicitly, beside the other Settings lines', () => {
-  const init = member('WebView_InitCompleted', mainCs);
-  assert.match(init, /wv\.CoreWebView2\.Settings\.IsWebMessageEnabled = true;/);
-  // Beside the two lockdown settings, i.e. in the same block that is only
+  const lock = member('LockDown', mainCs);
+  assert.match(lock, /core\.Settings\.IsWebMessageEnabled = true;/);
+  // Beside the two lockdown settings, i.e. in the same block, which is only
   // reached when initialization succeeded.
-  assert.match(init, /Settings\.AreDevToolsEnabled = false;/);
-  assert.match(init, /Settings\.AreBrowserAcceleratorKeysEnabled = false;/);
-  assert.match(init, /wv\.CoreWebView2\.WebMessageReceived \+= WebView_WebMessageReceived;/);
+  assert.match(lock, /core\.Settings\.AreDevToolsEnabled = false;/);
+  assert.match(lock, /core\.Settings\.AreBrowserAcceleratorKeysEnabled = false;/);
+  assert.match(lock, /core\.WebMessageReceived \+= WebView_WebMessageReceived;/);
   // No host object exists, so the bridge that would expose one stays off.
-  assert.match(init, /wv\.CoreWebView2\.Settings\.AreHostObjectsAllowed = false;/);
+  assert.match(lock, /core\.Settings\.AreHostObjectsAllowed = false;/);
+  const init = member('WebView_InitCompleted', mainCs);
+  assert.match(init, /if \(e\.IsSuccess\)[\s\S]*LockDown\(wv\.CoreWebView2\)[\s\S]*return;[\s\S]*initialization failed/);
 });
 
 test('host: the exe declares its target framework, so path handling is not the legacy one', () => {

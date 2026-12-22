@@ -58,6 +58,7 @@ import type { HistoryEntry } from '../../../shared/protocol.ts';
 import * as api from '../api.ts';
 import * as st from '../state.ts';
 import { log } from '../log.ts';
+import { logCaught } from '../log-caught.ts';
 import { el, button, restoreFocus, trapTab } from './util.ts';
 import { relativeTime } from './format-model.ts';
 import { infoIcon } from './icons.ts';
@@ -595,7 +596,8 @@ export function initLaunchDialog(modalHost: HTMLElement): void {
         homeResolved = p;
         if (kind === 'claude') populateStart();
       })
-      .catch(() => {
+      .catch((err: unknown) => {
+        logCaught('new session: home folder', err);
         // Unknown home: the list stays empty rather than guessing, and the next
         // open asks again.
         homeAsked = false;
@@ -613,7 +615,8 @@ export function initLaunchDialog(modalHost: HTMLElement): void {
         history = h;
         if (kind === 'claude') populateStart();
       })
-      .catch(() => {
+      .catch((err: unknown) => {
+        logCaught('new session: resume list', err);
         // No list, no extra options — the two fixed ones still work.
       });
   }
@@ -798,6 +801,7 @@ export function initLaunchDialog(modalHost: HTMLElement): void {
       requestTerminalFocus();
     } catch (e) {
       log.warn(`launch failed: ${e instanceof Error ? e.message : String(e)}`);
+      logCaught('launch', e);
       showErr(e instanceof Error ? e.message : String(e));
     } finally {
       syncLaunchable();

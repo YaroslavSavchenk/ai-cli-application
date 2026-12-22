@@ -79,6 +79,7 @@ import {
 } from '../shared/protocol.ts';
 import { describeError, errorStackOnly, oneLine, scoped, type Logger } from './config-log.ts';
 import type { PtyHostVerdict } from './pty-host-broker.ts';
+import type { ChildStderr } from './backend-stderr.ts';
 
 /** How long the old process waits for the child to own runtime.json + answer /health. */
 export const RESTART_TIMEOUT_MS = 15_000;
@@ -711,6 +712,11 @@ interface StandbyStarterOptions {
   resolveTarget?: () => StandbyTarget;
   /** Unscoped logger; this factory scopes it itself. */
   log: Logger;
+  /**
+   * Where the replacement's stderr goes (Q20): called once per spawn. Without
+   * it the child's stderr is ignored, and one that dies at import says nothing.
+   */
+  openStderr?: () => ChildStderr;
   /** Seam: node:child_process.spawn by default, so the glue is unit-testable. */
   spawnFn?: (cmd: string, args: string[], opts: SpawnOptions) => ChildProcess;
   readyTimeoutMs?: number;
@@ -755,17 +761,25 @@ export function createStandbyStarter(
         `spawning the standby backend: ${oneLine(target.execPath)} ${oneLine(target.entry)} ` +
           `(cwd ${oneLine(target.cwd)})`,
       );
-      const child = spawnFn(target.execPath, [target.entry], {
-        cwd: target.cwd,
-        detached: true,
-        stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
-        env: {
-          ...process.env,
-          AI_SM_PORT_HINT: String(portHint),
-          AI_SM_RESTARTED_FROM: String(restartedFrom),
-          AI_SM_STANDBY: '1',
-        },
-      });
+      const stderr = opts.openStderr?.();
+      let child: ChildProcess;
+      try {
+        child = spawnFn(target.execPath, [target.entry], {
+          cwd: target.cwd,
+          detached: true,
+          stdio: ['ignore', 'ignore', stderr?.fd ?? 'ignore', 'ipc'],
+          env: {
+            ...process.env,
+            AI_SM_PORT_HINT: String(portHint),
+            AI_SM_RESTARTED_FROM: String(restartedFrom),
+            AI_SM_STANDBY: '1',
+          },
+        });
+      } finally {
+        stderr?.close(); // The child has its own copy by now.
+      }
+      /** `go` was sent: from then on the stderr file is the child's to rename and report. */
+      let tookOver = false;
       /** Settled = the promise above answered, either way. */
       let settled = false;
       /** Ready = it reported in; from then on a death is `dead`, not a reject. */
@@ -801,6 +815,7 @@ export function createStandbyStarter(
       timer.unref();
 
       child.on('error', (err) => {
+        if (!tookOver) stderr?.report();
         if (ready) {
           died(`spawn error (${describeError(err)})`);
           return;
@@ -808,6 +823,8 @@ export function createStandbyStarter(
         fail(`the standby backend could not be spawned: ${describeError(err)}`);
       });
       child.on('exit', (code, signal) => {
+        // Before the verdict below: this is WHY it died, when it died at import.
+        if (!tookOver) stderr?.report();
         if (ready) {
           died(`it exited (code=${code} signal=${signal})`);
           return;
@@ -843,6 +860,7 @@ export function createStandbyStarter(
             if (dead) throw new Error('the standby backend died before the handoff');
             if (child.connected === false) throw new Error('the standby backend closed the ipc channel');
             handedOff = true;
+            tookOver = true;
             // The callback form: disconnecting before the message is written
             // would drop it, and this message is the whole handoff.
             const queued = child.send({ type: 'go' }, (err) => {

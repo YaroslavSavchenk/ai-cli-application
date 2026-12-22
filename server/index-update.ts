@@ -91,7 +91,7 @@ export function createUpdateWiring(wiring: UpdateWiring): Updates {
   // it the host an update executable may be downloaded from) — loopback only, and
   // a non-loopback value refuses the start here, before `listen`, so no
   // runtime.json is ever written. Same shape and same reason as the
-  // AI_SM_GITHUB_API_BASE refusal: stderr goes to /dev/null in production, so the
+  // AI_SM_GITHUB_API_BASE refusal: stderr is read only at the next start, so the
   // reason has to reach server.log.
   // ---------------------------------------------------------------------------
   let updateApiBase: string;

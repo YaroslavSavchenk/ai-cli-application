@@ -44,7 +44,7 @@ behaviour by passing functions in.
 | Shape | Holds | May import |
 | --- | --- | --- |
 | `*-model.ts` | pure rules: parse, decide, format, the copy text | other models, `shared/` — no DOM, no app state, no I/O |
-| `*-store.ts`, `state*.ts` | app state and its changes, notifications; I/O is passed in, never imported | models, `util.ts`'s `promiseOf` |
+| `*-store.ts`, `state*.ts` | app state and its changes, notifications; I/O is passed in, never imported | models, `util.ts`'s `promiseOf`, the logger (`log.ts`, `log-caught.ts`) |
 | view module (`files.ts`, `panes.ts` …) | DOM, event handlers, wiring | models, stores, `util.ts` |
 | `server/api-<family>.ts` | one family of HTTP routes | `server/api-http.ts` plumbing, the domain modules |
 | `server/<domain>.ts` | one domain (sessions, git, github, fs …) | `server/config.ts`, other domains |

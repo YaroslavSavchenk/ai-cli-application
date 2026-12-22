@@ -162,7 +162,7 @@ test('removeOwnRuntimeFile: the 16 KiB cap — at the cap its own file goes, one
   });
 });
 
-test('removeOwnRuntimeFile: an unlink that fails never throws out of the exit path', { skip: SKIP_IF_ROOT }, () => {
+test('removeOwnRuntimeFile: an unlink that fails never throws out of the exit path, and says so', { skip: SKIP_IF_ROOT }, () => {
   // Readable but not removable: the parent dir is r-x. The real failure the
   // catch is for is ENOENT in the read→unlink window, which a test cannot
   // time; any unlink error takes the same path, and a throw here would escape
@@ -174,7 +174,8 @@ test('removeOwnRuntimeFile: an unlink that fails never throws out of the exit pa
     try {
       assert.doesNotThrow(() => removeOwnRuntimeFile(file, SELF, log));
       assert.ok(existsSync(file), 'the unlink really failed (EACCES)');
-      assert.deepEqual(lines, []);
+      assert.equal(lines.length, 1);
+      assert.match(JSON.stringify(lines[0]), /runtime\.json could not be removed \(EACCES\); it names a backend that is gone/);
     } finally {
       chmodSync(dir, 0o700);
     }

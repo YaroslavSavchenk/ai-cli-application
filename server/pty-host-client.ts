@@ -29,10 +29,12 @@
  * follows the `spawn` on the wire, so the host has the PTY when the kill
  * arrives, and no PTY is handed to the next backend without a history entry.
  */
-import { spawn as spawnChild } from 'node:child_process';
+import { spawn as spawnChild, type ChildProcess } from 'node:child_process';
 import { connect, type Socket } from 'node:net';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { openPtyHostStderr } from './backend-stderr.ts';
+import type { Logger } from './config-log.ts';
 import type { PtyHost, PtyHostLostReason } from './pty-host-api.ts';
 import {
   assertMetaSize,
@@ -124,14 +126,19 @@ interface StartPtyHostOptions {
   dataDir: string;
   /** The backend's build id (bundle version or commit), reported back in `welcome`. */
   build: string;
+  /**
+   * Gets what the child leaves on its stderr when it ends (Quality Q20,
+   * server/backend-stderr.ts). Without it the child's stderr is ignored.
+   */
+  log?: Logger;
   /** Where `pty-host-main.ts` lives; default this module's own directory. */
   serverDir?: string;
   timeoutMs?: number;
 }
 
 /**
- * Start a pty-host for the data dir, detached (its own session, no stdio, not
- * waited for), and resolve with its state file once it is listening.
+ * Start a pty-host for the data dir, detached (its own session, no stdin or
+ * stdout, not waited for), and resolve with its state file once it is listening.
  * When another pty-host holds the data dir (it may be starting at the same
  * moment — the instance lock decides), resolves with that one's file.
  * Rejects with a sentence when the data dir is refused (checked here first, so
@@ -141,26 +148,38 @@ export async function startPtyHost(opts: StartPtyHostOptions): Promise<PtyHostFi
   const refusal = dataDirRefusal(opts.dataDir);
   if (refusal !== undefined) throw new Error(refusal);
   const entry = join(opts.serverDir ?? SERVER_DIR, 'pty-host-main.ts');
-  const child = spawnChild(process.execPath, [entry, opts.dataDir], {
-    detached: true,
-    stdio: 'ignore',
-    cwd: opts.dataDir,
-    env: { ...process.env, AI_SM_PTY_HOST_BUILD: opts.build },
-  });
+  const stderr = opts.log === undefined ? undefined : openPtyHostStderr(opts.dataDir, opts.log);
+  let child: ChildProcess;
+  try {
+    child = spawnChild(process.execPath, [entry, opts.dataDir], {
+      detached: true,
+      stdio: ['ignore', 'ignore', stderr?.fd ?? 'ignore'],
+      cwd: opts.dataDir,
+      env: { ...process.env, AI_SM_PTY_HOST_BUILD: opts.build },
+    });
+  } finally {
+    stderr?.close(); // The child has its own copy by now.
+  }
   let exitCode: number | null | undefined;
   let spawnError: Error | undefined;
   child.once('exit', (code) => {
     exitCode = code;
+    // Whenever that is: at import, or later in native code.
+    stderr?.report();
   });
   child.once('error', (err) => {
     spawnError = err;
+    stderr?.report();
   });
   child.unref();
   const deadline = performance.now() + (opts.timeoutMs ?? START_TIMEOUT_MS);
   let otherSince: number | undefined;
   for (;;) {
     const file = readPtyHostFile(opts.dataDir);
-    if (file !== undefined && file.pid === child.pid) return file;
+    if (file !== undefined && file.pid === child.pid) {
+      stderr?.started();
+      return file;
+    }
     if (spawnError !== undefined) throw new Error(`the pty-host could not be started: ${spawnError.message}`);
     if (exitCode === PTY_HOST_EXIT.otherInstance) {
       // Another pty-host holds the data dir; it may still be starting, so

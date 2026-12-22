@@ -26,7 +26,8 @@
  * index-stores.ts (stores and watchers), index-update.ts (update checks and
  * the updater), index-restart.ts (the restart wiring); split O8 and Quality Q5.
  * index-claude.ts (the Claude Code version watch, Nocturne D6), index-ptyhost.ts
- * (the pty-host broker and the boot's adoption step, Nocturne D9 P3).
+ * (the pty-host broker and the boot's adoption step, Nocturne D9 P3),
+ * index-prune.ts (the once-a-run removal of old app versions, Quality Q19).
  *
  * Runs directly on Node 24 native type stripping: erasable syntax only,
  * relative imports carry explicit .ts extensions.
@@ -54,6 +55,7 @@ import {
 } from './config-log.ts';
 import { choosePortHint, readLastPort, writeLastPort } from './last-port.ts';
 import { removeOwnRuntimeFile } from './runtime-file.ts';
+import { reportPreviousStderr, takeOverStderr } from './backend-stderr.ts';
 import { readServerCommit, readWebBuild } from './buildinfo.ts';
 import { readBundleInfo } from './bundle.ts';
 import { generateToken } from './auth.ts';
@@ -70,11 +72,66 @@ import { createUpdateWiring } from './index-update.ts';
 import { createRestartController } from './index-restart.ts';
 import { createClaudeWiring } from './index-claude.ts';
 import { bootSessions, createPtyHostBroker } from './index-ptyhost.ts';
+import { createPruneWiring } from './index-prune.ts';
 import type { ExitSignal, ExitWhy } from './previous-exit-model.ts';
 
 const paths = resolveDataPaths();
 const logLevel = resolveLogLevel();
-const log = createLogger(paths.logFile, logLevel.level);
+const log = createLogger(paths.logFile, logLevel.level, { file: paths.problemsFile });
+const boot = scoped(log, 'boot');
+
+// ---------------------------------------------------------------------------
+// STANDBY MODE, decided HERE — before the first thing that writes anything.
+//
+// A standby child (AI_SM_STANDBY=1 + an IPC channel, set only by a restart
+// preflight) shares the data dir with a LIVE parent that is still serving. Until
+// `go` it must therefore own NOTHING in it: no history rewrite, no wiping of the
+// parent's session-settings files, no unlink of anything, not even on a signal.
+// Everything that mutates the data dir is deferred to the `go` handler.
+//
+// Without a channel there is nobody to say `go`, so AI_SM_STANDBY set by hand is
+// an ordinary boot (warned about below) and does all of it right away.
+// ---------------------------------------------------------------------------
+/** Bound once: `process.send` exists only when the parent opened an IPC channel. */
+const sendToParent = process.send?.bind(process);
+const standbyMode = process.env['AI_SM_STANDBY'] === '1';
+/** True from module load until `go`: this process must not touch the data dir. */
+let standbyWaiting = standbyMode && sendToParent !== undefined;
+
+/**
+ * What a crash does besides its log line, set at the end of this module once
+ * everything it reads exists. Undefined during the boot before that — and then
+ * there is nothing to do: runtime.json is written at listen, and an exit record
+ * from a boot that never ran would only replace the one the user has not seen.
+ */
+let onCrash: (() => void) | undefined;
+
+// Registered HERE, before anything else can throw (Q20): an error in the rest
+// of this module used to reach stderr alone. A module that throws at IMPORT is
+// still earlier than this — server/backend-stderr.ts is for that one.
+process.on('uncaughtException', (err) => {
+  log('error', `uncaught exception: ${describeError(err)}`);
+  if (onCrash === undefined) {
+    // Node prints nothing once this handler exists, and a start by hand in a
+    // terminal shows only stderr.
+    process.stderr.write(`the backend could not start: ${describeError(err)}\n`);
+  }
+  try {
+    onCrash?.();
+  } catch (cause) {
+    log('error', `cleaning up after the crash failed: ${describeError(cause)}`);
+  }
+  process.exit(1);
+});
+process.on('unhandledRejection', (reason) => {
+  // Logged, never fatal: a rejected promise somewhere must not take running
+  // PTY sessions down, but it must be diagnosable from server.log alone.
+  log('error', `unhandled promise rejection: ${describeError(reason)}`);
+});
+
+// A standby reports these at `go`: until then the files are the parent's.
+if (!standbyWaiting) reportPreviousStderr(paths.dataDir, boot);
+
 if (paths.dataDirModeWas !== undefined) {
   // D9 P2: the pty-host needs the data dir at exactly 0700 (config.ts tightenDataDir).
   log('info', `data dir ${paths.dataDir} had mode ${paths.dataDirModeWas.toString(8)}; tightened to 700`);
@@ -106,10 +163,9 @@ const installed = bundle !== null;
 // rebuilds the repo's own web/dist.
 //
 // A bad value refuses the start — and the REASON has to reach server.log, not
-// only stderr: this process is started as `setsid --fork nohup node
-// server/index.ts </dev/null >/dev/null 2>&1` (launcher/start-backend.sh), so
-// stderr goes nowhere and the user would see only the launcher's "did not
-// become healthy" timeout. Same shape as the AI_SM_GITHUB_API_BASE refusal
+// only stderr: this process is started detached (launcher/start-backend.sh),
+// its stderr goes to a file that is read at the NEXT start, and the user would
+// see only the launcher's "did not become healthy" timeout. Same shape as the AI_SM_GITHUB_API_BASE refusal
 // in server/index-stores.ts; the message is already one-lined by
 // resolveWebDistDir.
 let webDistDir: string;
@@ -117,7 +173,7 @@ try {
   webDistDir = resolveWebDistDir(repoRoot);
 } catch (err) {
   log('error', `refusing to start: ${err instanceof Error ? err.message : String(err)}`);
-  throw err; // unchanged otherwise: uncaught at module eval -> stderr + exit 1.
+  throw err; // The uncaughtException handler above: logged, stderr, exit 1.
 }
 
 // AI_SM_HOME_OVERRIDE moves the boundary the Files panel's routes are confined
@@ -125,8 +181,7 @@ try {
 // is resolved lazily by that module, so a bad one would otherwise first be seen
 // by whichever request happened to touch it — a 500 on a listing rather than a
 // refused start. The seam is checked in the same shape as AI_SM_WEB_DIST_DIR
-// above, and the REASON reaches server.log before the throw, because a detached
-// backend's stderr is /dev/null. The resolved value is deliberately discarded:
+// above, and the REASON reaches server.log before the throw. The resolved value is deliberately discarded:
 // resolveHomeBoundary() is a pure function of the environment and fsbrowse.ts
 // calls the same one.
 try {
@@ -142,27 +197,8 @@ try {
 // and every AI_SM_* override in effect. The lines and their reasons live in
 // server/index-banner.ts (Quality Q5 split, 2026-10-13).
 // ---------------------------------------------------------------------------
-const boot = scoped(log, 'boot');
 const serverCommit = readServerCommit(repoRoot);
 let webBuild = readWebBuild(webDistDir);
-
-// ---------------------------------------------------------------------------
-// STANDBY MODE, decided HERE — before the first thing that writes anything.
-//
-// A standby child (AI_SM_STANDBY=1 + an IPC channel, set only by a restart
-// preflight) shares the data dir with a LIVE parent that is still serving. Until
-// `go` it must therefore own NOTHING in it: no history rewrite, no wiping of the
-// parent's session-settings files, no unlink of anything, not even on a signal.
-// Everything that mutates the data dir is deferred to the `go` handler.
-//
-// Without a channel there is nobody to say `go`, so AI_SM_STANDBY set by hand is
-// an ordinary boot (warned about below) and does all of it right away.
-// ---------------------------------------------------------------------------
-/** Bound once: `process.send` exists only when the parent opened an IPC channel. */
-const sendToParent = process.send?.bind(process);
-const standbyMode = process.env['AI_SM_STANDBY'] === '1';
-/** True from module load until `go`: this process must not touch the data dir. */
-let standbyWaiting = standbyMode && sendToParent !== undefined;
 
 /** Set by a restart handoff: printed by the banner, and the standby's parent. */
 const restartedFrom = process.env['AI_SM_RESTARTED_FROM'];
@@ -245,7 +281,20 @@ const lifecycle = new LifecycleController({
     }
     shutdown('idle grace expiry', 'presence-grace');
   },
+  onFirstPresence: () => prune.windowConnected(),
   log,
+});
+
+/**
+ * Quality Q19: old app versions and the files of removed features, once a run,
+ * a minute after the first window — never while a version may be changing.
+ */
+const prune = createPruneWiring({
+  log,
+  installed,
+  appDir: repoRoot,
+  dataDir: paths.dataDir,
+  busy: () => shuttingDown || restart.inProgress || updater.inProgress,
 });
 
 let port = 0;
@@ -621,6 +670,7 @@ function shutdown(cause: string, why: ExitWhy, signal?: ExitSignal): void {
   agents.stop();
   releaseChecker?.stop();
   claude.stop();
+  prune.stop();
   polls.stop();
   // A frontend build in flight is this process's child: it must not outlive us
   // writing into web/dist-next, and its half-written output goes with it.
@@ -657,11 +707,14 @@ function shutdown(cause: string, why: ExitWhy, signal?: ExitSignal): void {
 process.on('SIGINT', () => shutdown('SIGINT', 'signal', 'SIGINT'));
 process.on('SIGTERM', () => shutdown('SIGTERM', 'signal', 'SIGTERM'));
 
-process.on('unhandledRejection', (reason) => {
-  // Logged, never fatal: a rejected promise somewhere must not take running
-  // PTY sessions down, but it must be diagnosable from server.log alone.
-  log('error', `unhandled promise rejection: ${describeError(reason)}`);
-});
+onCrash = () => {
+  // Not during a restart handoff: runtime.json is the CHILD's by then. And not
+  // in a standby before `go` either: there it is the live PARENT's.
+  if (restart.inProgress || standbyWaiting) return;
+  // Not mid-shutdown either: that path wrote its own record already.
+  if (!shuttingDown) writeExitRecord('other');
+  removeOwnRuntimeFile(paths.runtimeFile, { pid: process.pid, startedAt }, log);
+};
 
 // ---------------------------------------------------------------------------
 // STANDBY MODE (AI_SM_STANDBY=1) — set ONLY by a restart preflight.
@@ -700,6 +753,7 @@ if (!standbyMode) {
     standbyWaiting = false; // From here the data dir is OURS.
     if (standbyTimer !== undefined) clearTimeout(standbyTimer);
     boot('info', `standby: handoff received from pid ${parent}, taking the port`);
+    takeOverStderr(paths.dataDir, boot);
     // The data-dir mutations an ordinary boot does before listen. They waited
     // for this moment because until now every one of them would have hit
     // files the parent was still using. The history load and the session
@@ -736,7 +790,12 @@ if (!standbyMode) {
   // a standby owns nothing in the data dir.
   void ptyHosts
     .probe()
-    .catch(() => 'none' as const)
+    .catch((err: unknown) => {
+      // Never expected (probe() answers its own failures), and `none` makes the
+      // restart ask whether the running sessions may end.
+      boot('warn', `standby: the pty-host probe failed: ${describeError(err)}`);
+      return 'none' as const;
+    })
     .then((ptyHost) => {
       if (!standbyWaiting) return;
       boot('info', `standby: ready, waiting for the handoff from pid ${parent} (pty-host ${ptyHost})`);
@@ -751,15 +810,3 @@ if (!standbyMode) {
       }, STANDBY_TIMEOUT_MS);
     });
 }
-
-process.on('uncaughtException', (err) => {
-  log('error', `uncaught exception: ${describeError(err)}`);
-  // Not during a restart handoff: runtime.json is the CHILD's by then. And not
-  // in a standby before `go` either: there it is the live PARENT's.
-  if (!restart.inProgress && !standbyWaiting) {
-    // Not mid-shutdown either: that path wrote its own record already.
-    if (!shuttingDown) writeExitRecord('other');
-    removeOwnRuntimeFile(paths.runtimeFile, { pid: process.pid, startedAt }, log);
-  }
-  process.exit(1);
-});

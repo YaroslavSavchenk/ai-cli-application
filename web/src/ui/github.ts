@@ -66,6 +66,8 @@
 import type { GithubRepo, GithubStatus, Project } from '../../../shared/protocol.ts';
 import * as api from '../api.ts';
 import * as st from '../state.ts';
+import { log } from '../log.ts';
+import { logCaught } from '../log-caught.ts';
 import { el, button, armButton } from './util.ts';
 import { relativeTime } from './format-model.ts';
 import {
@@ -252,7 +254,11 @@ export function createGithubPanel(opts: GithubPanelOptions = {}): GithubPanel {
   // `verificationUri` text — that is only shown.
   const uriSpan = button('gh-uri', '', () => {
     const code = codeEl.textContent ?? '';
-    if (code !== '' && code !== '—') void navigator.clipboard?.writeText(code).catch(() => undefined);
+    if (code !== '' && code !== '—')
+      // The button promises the copy. Never the code itself in the line.
+      void navigator.clipboard
+        ?.writeText(code)
+        .catch(() => log.warn('github: the browser refused to copy the sign-in code'));
     openExternal(GITHUB_DEVICE_URL);
   }); // verificationUri (untrusted → textContent)
   uriSpan.title = 'Open in your browser — the code is copied for you';
@@ -333,6 +339,7 @@ export function createGithubPanel(opts: GithubPanelOptions = {}): GithubPanel {
       });
       void poll();
     } catch (e) {
+      logCaught('github: sign-in', e);
       if (e instanceof api.ApiError && e.status === 409) {
         void poll(); // reveals deviceFlowAvailable:false → the button goes away
         connectErr.textContent =
@@ -551,6 +558,7 @@ export function createGithubPanel(opts: GithubPanelOptions = {}): GithubPanel {
         paint(); // flips this row to "open"
         actionSlot.querySelector('button')?.focus(); // keep focus reachable
       } catch (e) {
+        logCaught('github: clone', e);
         cloning.delete(r.fullName);
         rowErr = cloneErr(e);
         paint();

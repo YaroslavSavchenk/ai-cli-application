@@ -12,6 +12,7 @@
  */
 import * as api from '../api.ts';
 import { log } from '../log.ts';
+import { logCaught } from '../log-caught.ts';
 import * as st from '../state.ts';
 import { applyRuntime } from './update.ts';
 import { CHECK_BUSY, CHECK_FAILED, CHECK_LABEL, checkAnswer } from './update-model.ts';
@@ -79,7 +80,8 @@ export async function runUpdateCheck(hooks: CheckHooks): Promise<void> {
     st.setRuntime(await api.getRuntime());
     applyRuntime();
     hooks.applied?.();
-  } catch {
+  } catch (err) {
+    logCaught('update check', err);
     // Nothing to say: the 30 s poll asks again.
   }
 }

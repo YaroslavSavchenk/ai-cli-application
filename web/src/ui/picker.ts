@@ -23,6 +23,7 @@
  * dispatched centrally from main.ts.
  */
 import * as api from '../api.ts';
+import { logCaught } from '../log-caught.ts';
 import { el, button, trapTab, ModalSlot } from './util.ts';
 import { folderIcon } from './icons.ts';
 import { breadcrumbs, parentDir } from './newproject-model.ts';
@@ -202,6 +203,7 @@ export function openFolderPicker(opts: PickerOpts): void {
         if (document.activeElement === cancel) select.focus();
       }
     } catch (e) {
+      logCaught('folder picker', e);
       // Stay on the previous listing; surface the failure inline.
       err.textContent = e instanceof Error ? e.message : String(e);
       err.hidden = false;

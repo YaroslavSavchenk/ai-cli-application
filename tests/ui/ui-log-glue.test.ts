@@ -160,6 +160,36 @@ test('a message is one line and 2048 chars before it ever reaches the wire', asy
   assert.ok(message.startsWith('GLUE-LONG-BBB'));
 });
 
+test('initLogging claims thrown errors from the boot check and delivers what an earlier page kept', async () => {
+  const stored = new Map<string, string>();
+  (globalThis as Record<string, unknown>)['localStorage'] = {
+    getItem: (k: string) => stored.get(k) ?? null,
+    setItem: (k: string, v: string) => void stored.set(k, v),
+    removeItem: (k: string) => void stored.delete(k),
+  };
+  const realFetch = globalThis.fetch;
+  try {
+    // A page that dies while the backend is gone: the last request fails.
+    (globalThis as Record<string, unknown>)['fetch'] = () => Promise.reject(new TypeError('Failed to fetch'));
+    mod.log.info('GLUE-KEPT');
+    for (const fn of listeners.get('pagehide') ?? []) fn();
+    await settle();
+    assert.equal(stored.size, 1, 'the undelivered line is stored');
+    assert.ok(![...stored.values()].join().includes('TOKEN-FROM-THE-PAGE'), 'without the token');
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+
+  calls.length = 0;
+  (fakeWindow as { __LOG_LIVE__?: boolean }).__LOG_LIVE__ = false;
+  mod.initLogging(); // the next page load
+  assert.equal((fakeWindow as { __LOG_LIVE__?: boolean }).__LOG_LIVE__, true, 'the inline check stands back');
+  assert.equal(stored.size, 0, 'taken, so no other window delivers it again');
+  mod.log.error('GLUE-AFTER');
+  await settle();
+  assert.deepEqual(calls.flatMap(bodyEntries).map((e) => e.message), ['GLUE-KEPT', 'GLUE-AFTER']);
+});
+
 // This one goes LAST: it takes the module's singleton logger permanently off.
 test('no page (a node import) reports a permanent status: one attempt, then console only', async () => {
   const token = fakeWindow.__AUTH__;

@@ -137,8 +137,11 @@ export class GithubTokenStore {
     this.#setAsideIfRefused();
     try {
       unlinkSync(this.#file);
-    } catch {
-      // Already gone.
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException).code ?? 'unlink failed';
+      // The user disconnected, and the credential is still on disk: the next
+      // start would connect with it again.
+      if (code !== 'ENOENT') this.#log('error', `the github token store could not be removed (${code}); it is still on disk`);
     }
   }
 

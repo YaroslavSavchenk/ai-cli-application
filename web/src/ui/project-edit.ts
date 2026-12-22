@@ -20,6 +20,7 @@
 import type { Project } from '../../../shared/protocol.ts';
 import * as api from '../api.ts';
 import * as st from '../state.ts';
+import { logCaught } from '../log-caught.ts';
 import { el, button, trapTab, ModalSlot } from './util.ts';
 import { prefControls } from './project-prefs.ts';
 import { editPatch, prefValuesOf, PREFS_SCOPE } from './project-prefs-model.ts';
@@ -133,6 +134,7 @@ export function openProjectEdit(project: Project, returnFocus: HTMLElement | nul
       slot.close();
       st.setProjects(st.state.projects.map((p) => (p.id === updated.id ? updated : p)));
     } catch (e) {
+      logCaught('project edit', e);
       setSaving(false);
       showErr(e instanceof Error ? e.message : String(e));
     }

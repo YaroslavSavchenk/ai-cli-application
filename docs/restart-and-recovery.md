@@ -80,8 +80,9 @@ the process it starts, and there is no reason to set them by hand:
 - `AI_SM_RESTARTED_FROM` — the pid of the process being replaced, written to
   `server.log` so the two runs read as one story
 - `AI_SM_STANDBY` — set to `1` on the standby: it boots but does not listen
-  until the old process hands the port over, and until then it does not write
-  in the data dir at all. Without a parent it exits by itself (immediately if
+  until the old process hands the port over, and until then it changes none of
+  the app's files in the data dir; only its log lines and its stderr
+  (`backend-stderr.standby.log`) go there. Without a parent it exits by itself (immediately if
   the parent goes away, otherwise 30 seconds after it reported ready)
 
 One more variable belongs to the same machinery: `AI_SM_WEB_DIST_DIR`

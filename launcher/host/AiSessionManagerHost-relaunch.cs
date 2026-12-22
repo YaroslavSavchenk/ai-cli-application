@@ -140,19 +140,19 @@ namespace AiSessionManager
                 FileInfo record = new FileInfo(Path.Combine(_dataDir, RelaunchRecordName));
                 if (!record.Exists)
                 {
-                    Log("relaunch unavailable: the launcher left no relaunch record.");
+                    Log(Warn, "relaunch unavailable: the launcher left no relaunch record.");
                     return;
                 }
                 if (record.Length > MaxRelaunchRecordLength)
                 {
-                    Log("relaunch unavailable: the relaunch record is over the size cap.");
+                    Log(Warn, "relaunch unavailable: the relaunch record is over the size cap.");
                     return;
                 }
                 text = File.ReadAllText(record.FullName);
             }
             catch (Exception ex)
             {
-                Log("relaunch unavailable: the relaunch record could not be read ("
+                Log(Warn, "relaunch unavailable: the relaunch record could not be read ("
                     + ex.GetType().Name + ").");
                 return;
             }
@@ -161,7 +161,7 @@ namespace AiSessionManager
             string dataDir;
             if (!TryParseRelaunchRecord(text, devInstance, out launcher, out dataDir))
             {
-                Log("relaunch unavailable: the relaunch record is malformed.");
+                Log(Warn, "relaunch unavailable: the relaunch record is malformed.");
                 return;
             }
             bool exists;
@@ -175,7 +175,7 @@ namespace AiSessionManager
             }
             if (!exists)
             {
-                Log("relaunch unavailable: the launcher named in the relaunch record does not exist.");
+                Log(Warn, "relaunch unavailable: the launcher named in the relaunch record does not exist.");
                 return;
             }
             _relaunchLauncher = launcher;
@@ -260,12 +260,12 @@ namespace AiSessionManager
         {
             if (_relaunchBusy)
             {
-                Log("relaunch ignored: one is already running.");
+                Log(Warn, "relaunch ignored: one is already running.");
                 return;
             }
             if (_relaunchLauncher == null || _relaunchDataDir == null)
             {
-                Log("relaunch failed: this window has no usable relaunch record.");
+                Log(Error, "relaunch failed: this window has no usable relaunch record.");
                 PostRelaunchFailed(wv);
                 return;
             }
@@ -290,7 +290,7 @@ namespace AiSessionManager
             catch (Exception ex)
             {
                 launcher.Dispose();
-                Log("relaunch failed: the launcher could not be started ("
+                Log(Error, "relaunch failed: the launcher could not be started ("
                     + ex.GetType().Name + ").");
                 PostRelaunchFailed(wv);
                 return;
@@ -359,7 +359,7 @@ namespace AiSessionManager
             EndRelaunch();
             if (code != 0)
             {
-                Log("relaunch failed: the launcher exited with code "
+                Log(Error, "relaunch failed: the launcher exited with code "
                     + code.ToString(CultureInfo.InvariantCulture) + ".");
                 PostRelaunchFailed(_webView);
                 return;
@@ -396,10 +396,10 @@ namespace AiSessionManager
             }
             catch (Exception ex)
             {
-                Log("relaunch: the overdue launcher could not be stopped ("
+                Log(Warn, "relaunch: the overdue launcher could not be stopped ("
                     + ex.GetType().Name + "); non-fatal.");
             }
-            Log("relaunch failed: the launcher did not finish within 120 s.");
+            Log(Error, "relaunch failed: the launcher did not finish within 120 s.");
             PostRelaunchFailed(_webView);
         }
 
@@ -415,7 +415,7 @@ namespace AiSessionManager
             if (_relaunchTailLeft <= 0)
             {
                 EndRelaunch();
-                Log("relaunch: the overdue launcher ended without a new window; this one stays.");
+                Log(Warn, "relaunch: the overdue launcher ended without a new window; this one stays.");
             }
         }
 
@@ -426,7 +426,7 @@ namespace AiSessionManager
                 return false;
             }
             EndRelaunch();
-            Log("relaunch: the overdue launcher's window came up after all; this one closes.");
+            Log(Warn, "relaunch: the overdue launcher's window came up after all; this one closes.");
             CloseThisWindow();
             return true;
         }
@@ -506,7 +506,7 @@ namespace AiSessionManager
             }
             catch (Exception ex)
             {
-                Log("relaunch: this window could not close itself ("
+                Log(Warn, "relaunch: this window could not close itself ("
                     + ex.GetType().Name + "); non-fatal.");
             }
         }
@@ -522,7 +522,7 @@ namespace AiSessionManager
             }
             catch (Exception ex)
             {
-                Log("relaunch: the failure could not be posted to the page ("
+                Log(Warn, "relaunch: the failure could not be posted to the page ("
                     + ex.GetType().Name + "); non-fatal.");
             }
         }

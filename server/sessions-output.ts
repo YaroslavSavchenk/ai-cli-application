@@ -13,7 +13,7 @@
  * session lifecycle), server/sessions-env.ts (the environment a PTY is spawned
  * with), server/pty-table.ts (spawn, ring, rescue, kill ladder).
  */
-import { clean } from './sanitise.ts';
+import { clean, stripBidi } from './sanitise.ts';
 import type { RingBuffer } from './pty-table.ts';
 import { EARLY_EXIT_LINE_MAX, EARLY_EXIT_MS } from '../shared/protocol.ts';
 
@@ -75,16 +75,6 @@ export function replayTail(ring: RingBuffer, maxLines: number): Buffer {
 const EARLY_EXIT_HEAD_BYTES = 16 * 1024;
 
 /**
- * Bidirectional formatting characters — LRM/RLM, ALM, the embeddings and
- * overrides U+202A–202E, the isolates U+2066–2069. `clean` keeps them (they
- * are not C0/C1), yet one of them in a line reorders what follows it on
- * screen and in a log viewer, so the text a user reads is not the text that
- * was printed (the "Trojan Source" trick). Untrusted program output never
- * carries them into a banner, a runtime field or server.log.
- */
-const BIDI_CONTROLS = /[؜‎‏‪-‮⁦-⁩]/g;
-
-/**
  * Terminal escape sequences, whole: CSI (`ESC [` … final byte), OSC and the
  * other string controls DCS/SOS/PM/APC (`ESC ] P X ^ _` … BEL or ST, or
  * unterminated to the end), a charset designation (`ESC ( B`), and any other
@@ -96,13 +86,13 @@ const ESCAPE_SEQUENCE =
 /**
  * The first non-empty line of program output, as plain text a log line and a
  * pane banner may carry (Nocturne D6, PLAN-D6.md § Defaults): escape sequences
- * removed, then every bidi control (BIDI_CONTROLS) and every remaining control
- * character (server/sanitise.ts `clean`) — a line ends at `\r` as well as
+ * removed, then every bidi control (`stripBidi`) and every remaining control
+ * character (`clean`, both server/sanitise.ts) — a line ends at `\r` as well as
  * `\n`, as a terminal draws it — at most `max` characters, '' when there is no
  * such line. Also the raw-text path of the `claude --version` probe.
  */
 export function firstOutputLine(output: string, max: number): string {
-  const plain = output.replace(ESCAPE_SEQUENCE, '').replace(BIDI_CONTROLS, '');
+  const plain = stripBidi(output.replace(ESCAPE_SEQUENCE, ''));
   for (const line of plain.split(/\r\n|\r|\n/)) {
     const text = clean(line, max);
     if (text !== '') return text;

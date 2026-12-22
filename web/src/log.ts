@@ -28,12 +28,43 @@ import {
   ClientLogger,
   batchBody,
   formatError,
+  mergeKept,
   oneLine,
+  parseKept,
   type ClientLogEntry,
   type SendResult,
 } from './log-core.ts';
 
+declare global {
+  interface Window {
+    /** Set once this module listens: the pages' inline boot check stops noting thrown errors. */
+    __LOG_LIVE__?: boolean;
+  }
+}
+
 const ENDPOINT = '/api/client-log';
+
+/** Where undelivered lines wait for the next page load (log-core.ts `keep`). */
+const KEPT_KEY = 'ai-sm:log:v1';
+
+function keep(entries: readonly ClientLogEntry[]): boolean {
+  try {
+    localStorage.setItem(KEPT_KEY, mergeKept(localStorage.getItem(KEPT_KEY), entries));
+    return true;
+  } catch {
+    return false; // No storage, or it is full: the caller decides what is left.
+  }
+}
+
+function take(): ClientLogEntry[] {
+  try {
+    const raw = localStorage.getItem(KEPT_KEY);
+    if (raw !== null) localStorage.removeItem(KEPT_KEY);
+    return parseKept(raw);
+  } catch {
+    return []; // No storage: nothing was kept either.
+  }
+}
 
 /**
  * The token travels in the same header every other authed call uses. It is
@@ -75,8 +106,13 @@ const logger = new ClientLogger({
   nowIso: () => new Date().toISOString(),
   send: (entries) => post(entries, false),
   beacon: (entries) => {
-    void post(entries, true);
+    // A page that was only hidden is still here to hear that nothing arrived.
+    void post(entries, true).then((r) => {
+      if (!r.ok) keep(entries);
+    });
   },
+  keep,
+  take,
   schedule: (fn, ms) => {
     const handle: unknown = setTimeout(fn, ms);
     // Node (tests, and any non-browser import of a module that logs) returns a
@@ -108,8 +144,8 @@ export const log = {
    * Park/unpark DELIVERY across the backend-restart gap. Called only by
    * state.setRestarting(): a flush that lands on the replacement process gets
    * a 401 (fresh token) and 401 is permanent, which would switch this page's
-   * log transport off for good over a restart the user asked for. Lines keep
-   * buffering either way.
+   * log transport off for good over a restart the user asked for. Lines are
+   * kept either way, for this page or for the next one.
    */
   hold: (): void => logger.hold(),
   resume: (): void => logger.resume(),
@@ -122,6 +158,14 @@ export const log = {
  */
 export { formatError };
 
+/** Run before the last flush of a page that goes away. */
+const leaving: (() => void)[] = [];
+
+/** `fn` may still write a line when the page goes away; it leaves with the rest. */
+export function onLeave(fn: () => void): void {
+  leaving.push(fn);
+}
+
 /**
  * Install the global capture: uncaught errors, unhandled rejections, and the
  * two page-death signals. Called once, first thing in main.ts — before boot,
@@ -129,9 +173,13 @@ export { formatError };
  */
 export function initLogging(): void {
   if (typeof window === 'undefined') return;
+  window.__LOG_LIVE__ = true;
+  logger.restore();
 
   window.addEventListener('error', (e: ErrorEvent) => {
-    // Resource-load failures arrive as a plain Event with no `error`/`message`.
+    // A file that did not load never gets here (its event does not bubble): the
+    // page's inline boot check reports it, once, on `load`. The app loads no
+    // script or stylesheet after that.
     const detail =
       e.error !== undefined && e.error !== null
         ? formatError(e.error)
@@ -150,8 +198,11 @@ export function initLogging(): void {
   // Both signals, because neither alone is reliable: `pagehide` covers
   // navigation/close, `visibilitychange` covers the backgrounded-then-killed
   // case (mobile, and the WebView2 host being minimized out of existence).
-  window.addEventListener('pagehide', () => logger.flushOnHide());
+  window.addEventListener('pagehide', () => {
+    for (const fn of leaving) fn();
+    logger.flushOnHide();
+  });
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'hidden') logger.flushOnHide();
+    if (document.visibilityState === 'hidden') logger.flushOnHide(false);
   });
 }

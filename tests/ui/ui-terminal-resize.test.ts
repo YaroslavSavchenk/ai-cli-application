@@ -163,7 +163,8 @@ const STUB_SRC: Record<string, string> = {
       sendSeen() {}
       close() {}
     }`,
-  log: `export const log = { debug() {}, info() {}, warn() {}, error() {} };`,
+  log: `export const log = { debug() {}, info() {}, warn() {}, error() {} };
+export const formatError = String;`,
 };
 
 registerHooks({

@@ -44,10 +44,12 @@ const fetches: { url: string; body: string }[] = [];
 // A live transport: log.ts refuses to send at all without window/document/token.
 (globalThis as unknown as { document: unknown }).document = { visibilityState: 'visible' };
 (globalThis as unknown as { window: unknown }).window = { __AUTH__: 'test-token' };
+// It really stores: the gap parks its lines there (Quality Q20).
+const stored = new Map<string, string>();
 (globalThis as unknown as { localStorage: unknown }).localStorage = {
-  getItem: (): string | null => null,
-  setItem: (): void => undefined,
-  removeItem: (): void => undefined,
+  getItem: (k: string): string | null => stored.get(k) ?? null,
+  setItem: (k: string, v: string): void => void stored.set(k, v),
+  removeItem: (k: string): void => void stored.delete(k),
 };
 (globalThis as unknown as { fetch: unknown }).fetch = (url: string, init: { body: string }) => {
   fetches.push({ url, body: init.body });

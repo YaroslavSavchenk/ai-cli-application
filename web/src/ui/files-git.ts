@@ -11,6 +11,7 @@
  * `files-naming.ts`, `files-render.ts`.
  */
 import * as st from '../state.ts';
+import { logCaught } from '../log-caught.ts';
 import { el, button } from './util.ts';
 import { relativeTime } from './format-model.ts';
 import { openFileGuarded } from './unsaved.ts';
@@ -103,6 +104,7 @@ export function createGit(ctx: FilesCtx): GitPart {
         if (res.repoRoot !== null) st.noteCommitRepoRoot(root, res.repoRoot);
       })
       .catch((err: unknown) => {
+        logCaught('files: changes', err);
         if (gen !== ctx.generation) return;
         changes = null;
         changesError = messageOf(err);
@@ -221,6 +223,7 @@ export function createGit(ctx: FilesCtx): GitPart {
         takePage(res, skip);
       })
       .catch((err: unknown) => {
+        logCaught('files: commits', err);
         if (gen !== ctx.generation) return;
         // The rows that are already on screen are not wrong because the NEXT
         // page failed: a `Show more` that could not answer says so under the

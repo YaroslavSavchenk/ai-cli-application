@@ -18,13 +18,15 @@
  *
  * Example paths in comments are `/home/you/...`, never anyone's real one.
  */
-import { test, before, after } from 'node:test';
+import { test, before, after, mock } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync } from 'node:fs';
+import fs, { existsSync } from 'node:fs';
 import { chmod, mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import type { IncomingMessage, ServerResponse } from 'node:http';
+import { syncBuiltinESMExports } from 'node:module';
 import { connect, type Socket } from 'node:net';
 import { join } from 'node:path';
+import { Readable } from 'node:stream';
 import { handleUpload } from '../../server/fsupload.ts';
 import { readServerLog, waitForLog, waitUntil, withDeadline, SKIP_IF_ROOT } from '../helpers/helpers.ts';
 import {
@@ -262,7 +264,9 @@ test('a refusal reaches the client while the body is still going out', async () 
   assert.equal(res.status, 409, JSON.stringify(res.body));
   assert.deepEqual(res.body, { error: 'Something with that name already exists here.' });
   assert.equal(await readFile(join(work(), 'big-clash.bin'), 'utf8'), 'ORIGINAL\n', 'untouched');
-  assert.deepEqual(parts(work()), [], 'and the refusal never made a part file');
+  // Waited for, not looked at once: a taken name is found when the finished part
+  // file is published, and the 409 leaves just before that file is unlinked.
+  await waitUntil(async () => (parts(work()).length === 0 ? true : undefined), 'the part file to be unlinked', 5_000, 10);
 });
 
 test('an unauthenticated CHUNKED upload is 401 and the connection is ended', async () => {
@@ -341,4 +345,47 @@ test('a 5xx logs the error CLASS and its FRAMES — never the message, which quo
     !lines.join('\n').includes('PATHLEAKCANARY'),
     `the error MESSAGE never reaches a log line: ${JSON.stringify(lines)}`,
   );
+});
+
+test('a part file that cannot be removed is one warning with the code only — after a landed upload and after a refused one', async () => {
+  // In-process with unlinkSync refusing: the file system refuses it only
+  // together with the write that comes before it.
+  mock.method(fs, 'unlinkSync', () => {
+    throw Object.assign(new Error(`EACCES: '${work()}/PATHLEAKCANARY'`), { code: 'EACCES' });
+  });
+  syncBuiltinESMExports();
+  try {
+    for (const [what, declared, expected] of [['landed', 4, 201], ['cut short', 9, 400]] as const) {
+      const lines: string[] = [];
+      let status = 0;
+      const req = Object.assign(Readable.from([Buffer.from('data')]), {
+        method: 'PUT',
+        headers: { 'content-length': String(declared), 'content-type': 'application/octet-stream' },
+      });
+      const name = `left-${declared}.bin`;
+      await handleUpload(
+        req as unknown as IncomingMessage,
+        {} as unknown as ServerResponse,
+        new URL(`http://127.0.0.1/api/fs/upload?dir=${encodeURIComponent(work())}&rel=${name}&mode=new`),
+        {
+          projects: () => [work()],
+          log: (level, message) => lines.push(`${level} ${message}`),
+          sendJson: (_res, code) => void (status = code),
+          sendErrorAndClose: (_res, code) => void (status = code),
+        },
+      );
+      assert.equal(status, expected, `${what}: the answer is what it was`);
+      assert.equal(existsSync(join(work(), name)), what === 'landed');
+      assert.deepEqual(
+        lines.filter((l) => l.startsWith('warn')),
+        ['warn fs upload: a part file could not be removed (EACCES)'],
+        what,
+      );
+      assert.ok(!lines.join('\n').includes('PATHLEAKCANARY'));
+    }
+  } finally {
+    mock.restoreAll();
+    syncBuiltinESMExports();
+    for (const part of parts(work())) await rm(join(work(), part), { force: true });
+  }
 });

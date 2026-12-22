@@ -29,6 +29,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import {
+  appendFileSync,
   chmodSync,
   existsSync,
   mkdirSync,
@@ -144,7 +145,8 @@ test('rotation: server.log.1 shifts to server.log.2, both forced to 0600', () =>
     chmodSync(`${file}.1`, 0o644);
     // A live file already at the cap: the very next line must rotate.
     writeFileSync(file, 'LIVE-CONTENT\n');
-    truncateSync(file, MAX_LOG_BYTES);
+    truncateSync(file, MAX_LOG_BYTES - 1);
+    appendFileSync(file, '\n'); // Ends in a line: a run of NULs at the end is trimmed (Q20).
     chmodSync(file, 0o644);
 
     createLogger(file, 'debug')('info', 'AFTER-ROTATION');
@@ -159,7 +161,8 @@ test('rotation: server.log.1 shifts to server.log.2, both forced to 0600', () =>
     assert.equal(statSync(file).mode & 0o777, 0o600);
 
     // A second rotation shifts again: the old .2 is the one that falls off.
-    truncateSync(file, MAX_LOG_BYTES);
+    truncateSync(file, MAX_LOG_BYTES - 1);
+    appendFileSync(file, '\n'); // Ends in a line: a run of NULs at the end is trimmed (Q20).
     createLogger(file, 'debug')('info', 'AFTER-SECOND-ROTATION');
     assert.ok(readFileSync(`${file}.2`, 'utf8').startsWith('LIVE-CONTENT\n'));
     assert.ok(readFileSync(file, 'utf8').includes('AFTER-SECOND-ROTATION'));
@@ -533,7 +536,9 @@ test('rotation boundary: a line that exactly fills the cap does not rotate; the 
 
     // Exactly at the cap: size + line === MAX_LOG_BYTES, and the check is `>`.
     writeFileSync(file, '');
-    truncateSync(file, MAX_LOG_BYTES - lineBytes);
+    truncateSync(file, MAX_LOG_BYTES - lineBytes - 1);
+    // A file that ends in a line: a run of NULs at the end is trimmed (Q20).
+    appendFileSync(file, '\n');
     createLogger(file, 'debug')('info', message);
     assert.equal(statSync(file).size, MAX_LOG_BYTES, 'the file lands exactly on the cap');
     assert.ok(readFileSync(file, 'utf8').endsWith(`[info] ${message}\n`), 'the line went in');
@@ -541,7 +546,8 @@ test('rotation boundary: a line that exactly fills the cap does not rotate; the 
 
     // One byte more than the cap allows: rotation.
     writeFileSync(file, '');
-    truncateSync(file, MAX_LOG_BYTES - lineBytes + 1);
+    truncateSync(file, MAX_LOG_BYTES - lineBytes);
+    appendFileSync(file, '\n');
     createLogger(file, 'debug')('info', message);
     assert.equal(statSync(`${file}.1`).size, MAX_LOG_BYTES - lineBytes + 1, 'the old file rotated');
     assert.equal(statSync(file).size, lineBytes, 'the live file holds just the new line');

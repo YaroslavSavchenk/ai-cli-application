@@ -150,6 +150,9 @@ namespace AiSessionManager
         // and navigation handlers can hand keyboard focus back to the page.
         private static Form _form;
         private static WebView2 _webView;
+        // The first finished page load is timed once; the ones after it are
+        // reloads.
+        private static bool _firstPageTimed;
 
         [STAThread]
         private static int Main(string[] args)
@@ -168,6 +171,7 @@ namespace AiSessionManager
                 devInstance ? DevDataFolderName : DataFolderName);
             _readySentinel = Path.Combine(_dataDir, "host-ready");
             _logFile = Path.Combine(_dataDir, "host.log");
+            LogUnhandledExceptions();
 
             try
             {
@@ -181,7 +185,7 @@ namespace AiSessionManager
                 // caller bug, not something to guess around.
                 if (args == null || args.Length < 1 || string.IsNullOrEmpty(args[0]))
                 {
-                    Log("no URL argument supplied (args[0] is required)");
+                    Log(Error, "no URL argument supplied (args[0] is required)");
                     return 2;
                 }
                 // After the URL, the one switch or nothing: an unknown word
@@ -189,7 +193,7 @@ namespace AiSessionManager
                 // window in the installed app's folder and browser process.
                 if (args.Length > 2 || (args.Length == 2 && !devInstance))
                 {
-                    Log("unexpected argument after the URL (only " + DevInstanceSwitch
+                    Log(Error, "unexpected argument after the URL (only " + DevInstanceSwitch
                         + " is accepted)");
                     return 2;
                 }
@@ -197,17 +201,17 @@ namespace AiSessionManager
                 Uri uri;
                 if (!Uri.TryCreate(args[0], UriKind.Absolute, out uri))
                 {
-                    Log("URL argument is not an absolute URI: " + args[0]);
+                    Log(Error, "URL argument is not an absolute URI.");
                     return 2;
                 }
                 if (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps)
                 {
-                    Log("URL scheme not http/https: " + args[0]);
+                    Log(Error, "URL scheme not http/https.");
                     return 2;
                 }
                 if (!IsAllowedHost(uri.Host))
                 {
-                    Log("URL host not allowed (must be 127.0.0.1 or localhost): " + args[0]);
+                    Log(Error, "URL host not allowed (must be 127.0.0.1 or localhost).");
                     return 2;
                 }
 
@@ -240,7 +244,7 @@ namespace AiSessionManager
             {
                 // Nothing escapes unlogged: WebView2 DLL load failures or any
                 // other fatal init throw lands here.
-                Log("fatal: " + ex);
+                Log(Error, "fatal: " + ErrorText(ex) + ErrorPlace(ex));
                 return 3;
             }
         }
@@ -272,6 +276,7 @@ namespace AiSessionManager
             form.LocationChanged += MainForm_MovedOrResized;
             form.SizeChanged += MainForm_MovedOrResized;
             form.FormClosed += MainForm_FormClosed;
+            form.Shown += Form_Shown;
             form.Text = "AI Session Manager";
             form.Width = 1280;
             form.Height = 860;
@@ -358,7 +363,7 @@ namespace AiSessionManager
             {
                 // DllNotFound/EntryPointNotFound on an ancient Windows, or any
                 // other surprise: log once and keep the light caption.
-                Log("dark window chrome could not be applied (" + ex.Message + "); non-fatal.");
+                Log(Warn, "dark window chrome could not be applied (" + ErrorText(ex) + "); non-fatal.");
             }
         }
 
@@ -382,7 +387,7 @@ namespace AiSessionManager
             }
             catch (Exception ex)
             {
-                Log("ExtractAssociatedIcon failed (" + ex.Message + "); trying ExtractIconEx.");
+                Log(Warn, "ExtractAssociatedIcon failed (" + ErrorText(ex) + "); trying ExtractIconEx.");
             }
             // 2) ExtractIconEx handles UNC paths: same embedded RT_ICON, from
             //    the exe running off the WSL share.
@@ -402,7 +407,7 @@ namespace AiSessionManager
             }
             catch (Exception ex)
             {
-                Log("ExtractIconEx failed (" + ex.Message + "); trying the local app.ico copy.");
+                Log(Warn, "ExtractIconEx failed (" + ErrorText(ex) + "); trying the local app.ico copy.");
             }
             // 3) Windows-local app.ico copy placed by make-shortcut.ps1 - in the
             //    installed instance's folder only; a dev instance never reads
@@ -417,9 +422,9 @@ namespace AiSessionManager
             }
             catch (Exception ex)
             {
-                Log("local app.ico load failed (" + ex.Message + ").");
+                Log(Warn, "local app.ico load failed (" + ErrorText(ex) + ").");
             }
-            Log("window icon could not be loaded from any source (non-fatal).");
+            Log(Warn, "window icon could not be loaded from any source (non-fatal).");
             return null;
         }
 
@@ -428,41 +433,64 @@ namespace AiSessionManager
         {
             if (e.IsSuccess)
             {
-                // Lock the host down: disable devtools (F12 / Ctrl+Shift+I) and
-                // browser accelerator keys (reload, etc.); wire NewWindowRequested
-                // so window.open/target=_blank/ctrl-click cannot spawn an
-                // uncontrolled popup that escapes the origin lock, and
-                // PermissionRequested so every permission the page asks for is
-                // answered by this host instead of by a WebView2 prompt. The
-                // page -> host message channel is opened here too, with its
-                // setting written explicitly WHERE IT IS READ: WebView2
-                // defaults IsWebMessageEnabled to true, and a channel this
-                // host answers must not depend on a default staying true.
+                LogTiming("WebView2 ready");
+                // A window that is only half locked down never opens: exit as
+                // below, and launch.ps1 goes on to the Edge window.
                 WebView2 wv = sender as WebView2;
                 if (wv != null && wv.CoreWebView2 != null)
                 {
-                    wv.CoreWebView2.Settings.AreDevToolsEnabled = false;
-                    wv.CoreWebView2.Settings.AreBrowserAcceleratorKeysEnabled = false;
-                    wv.CoreWebView2.Settings.IsWebMessageEnabled = true;
-                    // Hygiene: this host adds no host object to the page, so
-                    // the bridge that would expose one stays off explicitly.
-                    wv.CoreWebView2.Settings.AreHostObjectsAllowed = false;
-                    wv.CoreWebView2.NewWindowRequested += WebView_NewWindowRequested;
-                    wv.CoreWebView2.PermissionRequested += WebView_PermissionRequested;
-                    wv.CoreWebView2.WebMessageReceived += WebView_WebMessageReceived;
+                    if (!LockDown(wv.CoreWebView2))
+                    {
+                        _exitCode = 3;
+                        Application.Exit();
+                        return;
+                    }
                     ScheduleMascotOverlay();
                 }
                 return;
             }
             string detail = e.InitializationException == null
-                ? "(no exception detail)"
-                : e.InitializationException.ToString();
-            Log("WebView2 initialization failed: " + detail);
+                ? "no exception detail"
+                : ErrorText(e.InitializationException) + ErrorPlace(e.InitializationException);
+            Log(Error, "WebView2 initialization failed: " + detail);
             // Non-zero exit so launch.ps1's Tier-1 probe detects the failure and
             // falls through to the Edge --app fallback. No ready-sentinel is
             // written on this path.
             _exitCode = 3;
             Application.Exit();
+        }
+
+        // Lock the host down: disable devtools (F12 / Ctrl+Shift+I) and browser
+        // accelerator keys (reload, etc.); wire NewWindowRequested so
+        // window.open/target=_blank/ctrl-click cannot spawn an uncontrolled
+        // popup that escapes the origin lock, and PermissionRequested so every
+        // permission the page asks for is answered by this host instead of by a
+        // WebView2 prompt. The page -> host message channel is opened here too,
+        // with its setting written explicitly WHERE IT IS READ: WebView2
+        // defaults IsWebMessageEnabled to true, and a channel this host answers
+        // must not depend on a default staying true. False when any of it threw.
+        private static bool LockDown(CoreWebView2 core)
+        {
+            try
+            {
+                core.Settings.AreDevToolsEnabled = false;
+                core.Settings.AreBrowserAcceleratorKeysEnabled = false;
+                core.Settings.IsWebMessageEnabled = true;
+                // Hygiene: this host adds no host object to the page, so the
+                // bridge that would expose one stays off explicitly.
+                core.Settings.AreHostObjectsAllowed = false;
+                core.NewWindowRequested += WebView_NewWindowRequested;
+                core.PermissionRequested += WebView_PermissionRequested;
+                core.WebMessageReceived += WebView_WebMessageReceived;
+                core.ProcessFailed += WebView_ProcessFailed;
+                return true;
+            }
+            catch (Exception ex)
+            {
+                Log(Error, "the window could not be locked down, so it closes: "
+                    + ErrorText(ex) + ErrorPlace(ex));
+                return false;
+            }
         }
 
         private static void WebView_NavigationStarting(
@@ -506,7 +534,7 @@ namespace AiSessionManager
             }
             catch (Exception ex)
             {
-                Log("could not schedule a focus restore (" + ex.Message + "); non-fatal.");
+                Log(Warn, "could not schedule a focus restore (" + ErrorText(ex) + "); non-fatal.");
             }
         }
 
@@ -517,7 +545,17 @@ namespace AiSessionManager
         {
             if (e != null && !e.IsSuccess)
             {
+                // The window now shows WebView2's own error page, or what it
+                // showed before (OperationCanceled: the navigation lock, or a
+                // newer navigation).
+                Log(Warn, "page load failed: " + e.WebErrorStatus
+                    + " (HTTP " + HttpStatusText(e) + ").");
                 return;
+            }
+            if (!_firstPageTimed)
+            {
+                _firstPageTimed = true;
+                LogTiming("first page loaded");
             }
             FocusWebView();
         }
@@ -553,7 +591,7 @@ namespace AiSessionManager
             }
             catch (Exception ex)
             {
-                Log("could not return keyboard focus to the page (" + ex.Message + "); non-fatal.");
+                Log(Warn, "could not return keyboard focus to the page (" + ErrorText(ex) + "); non-fatal.");
             }
         }
 
@@ -669,7 +707,7 @@ namespace AiSessionManager
             }
             catch (Exception ex)
             {
-                Log("could not open the external link (" + ex.Message + "); non-fatal.");
+                Log(Warn, "could not open the external link (" + ErrorText(ex) + "); non-fatal.");
             }
         }
 
@@ -684,11 +722,207 @@ namespace AiSessionManager
             }
             catch (Exception ex)
             {
-                Log("could not write ready sentinel: " + ex.Message);
+                Log(Warn, "could not write ready sentinel: " + ErrorText(ex));
+            }
+        }
+
+        // --- What went wrong, and when (Q20) ----------------------------------
+        //
+        // host.log lines read like server.log's: UTC time with milliseconds,
+        // [level], text. An exception is written as its class and HRESULT,
+        // never its message: the message of a file error is the path, and a
+        // URL here holds the app's port.
+        private const string Info = "info";
+        private const string Warn = "warn";
+        private const string Error = "error";
+
+        // One bad paint handler could throw on every frame; past this many the
+        // log says so once and keeps what it already has.
+        private const int MaxUiExceptionsLogged = 20;
+        private static int _uiExceptions;
+
+        // Called before any window exists: SetUnhandledExceptionMode refuses
+        // afterwards. An exception in a UI event then comes to
+        // UiThread_Exception instead of WinForms' own Continue/Quit dialog.
+        private static void LogUnhandledExceptions()
+        {
+            try
+            {
+                AppDomain.CurrentDomain.UnhandledException += AppDomain_UnhandledException;
+                Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
+                Application.ThreadException += UiThread_Exception;
+            }
+            catch (Exception ex)
+            {
+                Log(Warn, "unhandled exceptions cannot be logged (" + ErrorText(ex) + "); non-fatal.");
+            }
+        }
+
+        // The window SURVIVES an unhandled exception in one of its events.
+        // Everything this host does around the page - focus, icon, clipboard,
+        // mascots - is optional, while closing the window is not: the page's
+        // connection goes with it, and the backend ends every session about
+        // 30 s later. Before the ready sentinel nothing is there to save, and
+        // a half-built window would only cost launch.ps1 its 8 s wait: exit, so
+        // it goes on to the Edge window at once.
+        private static void UiThread_Exception(
+            object sender, System.Threading.ThreadExceptionEventArgs e)
+        {
+            LogUiException(e == null ? null : e.Exception);
+            if (!_sentinelWritten && !_firstPageTimed)
+            {
+                _exitCode = 3;
+                Application.Exit();
+            }
+        }
+
+        // Any other thread: the runtime ends the process after this handler,
+        // whatever it does. The line is all that can be saved.
+        private static void AppDomain_UnhandledException(
+            object sender, UnhandledExceptionEventArgs e)
+        {
+            Exception ex = e == null ? null : e.ExceptionObject as Exception;
+            Log(Error, "unhandled exception outside the window's thread, the app window closes: "
+                + ErrorText(ex) + ErrorPlace(ex));
+        }
+
+        private static void LogUiException(Exception ex)
+        {
+            _uiExceptions++;
+            if (_uiExceptions <= MaxUiExceptionsLogged)
+            {
+                Log(Error, "unhandled exception in a window event: "
+                    + ErrorText(ex) + ErrorPlace(ex));
+            }
+            else if (_uiExceptions == MaxUiExceptionsLogged + 1)
+            {
+                Log(Error, "unhandled exceptions in window events: no more of them are logged.");
+            }
+        }
+
+        // One of the app window's WebView2 processes died or hangs. An error when
+        // the page went with it (the browser or its renderer); WebView2 replaces
+        // the others (GPU, utility) by itself. Only logged: a
+        // reload by itself is not decided (Q20). The overlay has its own
+        // handler (OverlayWebView_ProcessFailed).
+        private static void WebView_ProcessFailed(
+            object sender, CoreWebView2ProcessFailedEventArgs e)
+        {
+            string detail = "no detail";
+            string level = Error;
+            if (e != null)
+            {
+                detail = e.ProcessFailedKind.ToString();
+                if (e.ProcessFailedKind != CoreWebView2ProcessFailedKind.BrowserProcessExited
+                    && e.ProcessFailedKind != CoreWebView2ProcessFailedKind.RenderProcessExited
+                    && e.ProcessFailedKind != CoreWebView2ProcessFailedKind.RenderProcessUnresponsive)
+                {
+                    level = Warn;
+                }
+                try
+                {
+                    // Newer than the event itself: an old runtime has no such
+                    // properties and throws.
+                    detail += ", " + e.Reason + ", exit code 0x"
+                        + e.ExitCode.ToString("X8", CultureInfo.InvariantCulture);
+                }
+                catch (Exception)
+                {
+                    detail += ", no reason given";
+                }
+            }
+            Log(level, "app window: WebView2 process failed (" + detail + ").");
+        }
+
+        private static string HttpStatusText(CoreWebView2NavigationCompletedEventArgs e)
+        {
+            try
+            {
+                return e.HttpStatusCode == 0
+                    ? "no answer" : e.HttpStatusCode.ToString(CultureInfo.InvariantCulture);
+            }
+            catch (Exception)
+            {
+                // A runtime older than this property.
+                return "unknown";
+            }
+        }
+
+        private static void Form_Shown(object sender, EventArgs e)
+        {
+            LogTiming("window shown");
+        }
+
+        // Counted from the start of this process, which is where launch.ps1's
+        // own "start the window" step starts too.
+        private static void LogTiming(string what)
+        {
+            try
+            {
+                TimeSpan since = DateTime.UtcNow
+                    - Process.GetCurrentProcess().StartTime.ToUniversalTime();
+                Log("timing: " + what + " after "
+                    + ((long)since.TotalMilliseconds).ToString(CultureInfo.InvariantCulture)
+                    + " ms.");
+            }
+            catch (Exception ex)
+            {
+                Log(Warn, "timing: " + what + ", its time could not be read ("
+                    + ErrorText(ex) + ").");
+            }
+        }
+
+        // "TypeInitializationException 0x80131534 < DllNotFoundException
+        // 0x80131524": the class and code of the exception and of what caused it.
+        private static string ErrorText(Exception ex)
+        {
+            if (ex == null)
+            {
+                return "no exception detail";
+            }
+            string text = string.Empty;
+            int depth = 0;
+            for (Exception at = ex; at != null && depth < 4; at = at.InnerException)
+            {
+                text += (depth == 0 ? string.Empty : " < ") + at.GetType().Name + " 0x"
+                    + at.HResult.ToString("X8", CultureInfo.InvariantCulture);
+                depth++;
+            }
+            return text;
+        }
+
+        // " at Class.Method < Class.Method ...": the innermost frames, by name
+        // only. Never Exception.StackTrace, whose text can hold file names.
+        private static string ErrorPlace(Exception ex)
+        {
+            try
+            {
+                StackFrame[] frames = ex == null ? null : new StackTrace(ex, false).GetFrames();
+                string place = string.Empty;
+                for (int i = 0; frames != null && i < frames.Length && i < 6; i++)
+                {
+                    System.Reflection.MethodBase method = frames[i].GetMethod();
+                    if (method != null)
+                    {
+                        place += (place.Length == 0 ? " at " : " < ")
+                            + (method.DeclaringType == null ? "?" : method.DeclaringType.Name)
+                            + "." + method.Name;
+                    }
+                }
+                return place;
+            }
+            catch (Exception)
+            {
+                return string.Empty;
             }
         }
 
         private static void Log(string message)
+        {
+            Log(Info, message);
+        }
+
+        private static void Log(string level, string message)
         {
             try
             {
@@ -704,8 +938,8 @@ namespace AiSessionManager
                     File.WriteAllText(_logFile, string.Empty);
                 }
                 string stamp = DateTime.UtcNow.ToString(
-                    "yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture);
-                File.AppendAllText(_logFile, stamp + "  " + message + Environment.NewLine);
+                    "yyyy-MM-dd'T'HH:mm:ss.fff'Z'", CultureInfo.InvariantCulture);
+                File.AppendAllText(_logFile, stamp + " [" + level + "] " + message + Environment.NewLine);
             }
             catch
             {

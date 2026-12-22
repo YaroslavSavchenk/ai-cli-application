@@ -261,6 +261,10 @@ export async function handleUpload(
     if (status < 500) log('debug', `PUT /api/fs/upload -> ${status}`);
     deps.sendErrorAndClose(res, status, message);
   };
+  /** The part file stays in the user's folder, where they will see it. The code only: errno text quotes the path. */
+  const warnPartLeft = (err: unknown): void => {
+    log('warn', `fs upload: a part file could not be removed (${(err as NodeJS.ErrnoException).code ?? errorClass(err)})`);
+  };
 
   if ((req.method ?? 'GET') !== 'PUT') {
     deps.sendErrorAndClose(res, 405, 'method not allowed');
@@ -477,8 +481,9 @@ export async function handleUpload(
           // it is bookkeeping, not a failure if it does not work.
           try {
             unlinkSync(part);
-          } catch {
+          } catch (err) {
             // Left behind, visible, deletable. Never worth failing an upload.
+            warnPartLeft(err);
           }
         }
       }
@@ -508,8 +513,9 @@ export async function handleUpload(
       // which is visible in the listing and deletable by the user.
       try {
         unlinkSync(part);
-      } catch {
-        // Already gone (published, or never created) — nothing to do.
+      } catch (err) {
+        // Already gone (published, or never created) is the normal answer.
+        if ((err as NodeJS.ErrnoException).code !== 'ENOENT') warnPartLeft(err);
       }
     }
   }

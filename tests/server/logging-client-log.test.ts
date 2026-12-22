@@ -26,6 +26,7 @@ import {
   CLIENT_LOG_MAX_ENTRIES,
   CLIENT_LOG_MAX_MESSAGE,
   CLIENT_LOG_MAX_PER_MINUTE,
+  CLIENT_LOG_MAX_PROBLEMS_PER_MINUTE,
 } from '../../server/api.ts';
 import {
   rawRequest,
@@ -365,5 +366,45 @@ test('client-log budget: the window RESETS — the next minute gets a fresh budg
       'the second window gets its OWN full budget, no more',
     );
     assert.equal(countLines('rate limit reached'), 2, 'one warn per window, and this is a new one');
+  });
+});
+
+test('client-log budgets: a flood of info never costs an error its line, and errors have a cap of their own', async () => {
+  await withInProcessApi(async (ctx) => {
+    const post = async (level: string, prefix: string, count: number): Promise<void> => {
+      for (let sent = 0; sent < count; sent += CLIENT_LOG_MAX_ENTRIES) {
+        const entries = Array.from({ length: Math.min(CLIENT_LOG_MAX_ENTRIES, count - sent) }, (_, i) => ({
+          level,
+          at: '',
+          message: `${prefix}-${sent + i}.`,
+        }));
+        const res = await rawRequest(ctx.port, {
+          method: 'POST',
+          path: '/api/client-log',
+          headers: { 'x-auth-token': ctx.token, 'content-type': 'application/json' },
+          body: JSON.stringify({ entries }),
+        });
+        assert.equal(res.status, 204);
+      }
+    };
+    const count = (needle: string): number =>
+      ctx.readLog().split('\n').filter((l) => l.includes(needle)).length;
+
+    // Debug and info share the first budget and use it up.
+    await post('debug', 'DEBUG', 50);
+    await post('info', 'INFO', CLIENT_LOG_MAX_PER_MINUTE);
+    assert.equal(count('[client] DEBUG-') + count('[client] INFO-'), CLIENT_LOG_MAX_PER_MINUTE);
+    await post('error', 'ERROR', 10);
+    await post('warn', 'WARN', 10);
+    assert.deepEqual([count('[error] [client] ERROR-'), count('[warn] [client] WARN-')], [10, 10], 'every one of them');
+
+    // Not an exemption: their own cap holds, says so once, and resets.
+    await post('error', 'LOOP', CLIENT_LOG_MAX_PROBLEMS_PER_MINUTE);
+    assert.equal(count('[client] LOOP-'), CLIENT_LOG_MAX_PROBLEMS_PER_MINUTE - 20);
+    assert.equal(count(`rate limit reached (${CLIENT_LOG_MAX_PROBLEMS_PER_MINUTE} warn/error entries/minute)`), 1);
+    ctx.advance(61_000);
+    await post('error', 'NEXT', 1);
+    assert.equal(count('[client] NEXT-'), 1);
+    assert.equal(count('suppressed 20 client warn/error log entr(ies)'), 1);
   });
 });

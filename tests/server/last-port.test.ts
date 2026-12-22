@@ -340,15 +340,16 @@ test('server/last-port.ts keeps both read caps and the atomic write (shape pin)'
   const helper = readSource('server', 'config.ts');
   assert.match(helper, /fsConstants\.O_RDONLY \| fsConstants\.O_NOFOLLOW \| fsConstants\.O_NONBLOCK/);
   assert.match(helper, /if \(!stat\.isFile\(\)\) return/);
-  assert.match(helper, /if \(stat\.size > maxBytes\) return tooLarge/);
+  assert.match(helper, /if \(stat\.size > maxBytes && !tail\) return tooLarge/);
   assert.match(helper, /if \(total > maxBytes\) return tooLarge/);
   // The post-read cap is only alive when the read asks for ONE byte more than
   // the cap (a file grown between fstat and read); a read of `maxBytes` makes
   // it dead code no behaviour test can tell apart (D2 mutation probe). Since
-  // Q8 the read goes in chunks, each bounded by what is left of cap + 1.
+  // Q8 the read goes in chunks, each bounded by what is left of cap + 1
+  // (Q20: of the cap itself for a `tail` read, which never refuses on size).
   assert.match(
     helper,
-    /Math\.min\(SMALL_FILE_CHUNK_BYTES, maxBytes \+ 1 - total\)/,
+    /Math\.min\(SMALL_FILE_CHUNK_BYTES, maxBytes \+ \(tail \? 0 : 1\) - total\)/,
     'the reads ask for cap + 1 bytes in total',
   );
   assert.match(src, /atomicWriteFile\(file, JSON\.stringify\(\{ port \}\)/);

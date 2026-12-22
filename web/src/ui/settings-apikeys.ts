@@ -13,6 +13,7 @@
 import type { KeyedTool, KeyStatus } from '../../../shared/protocol.ts';
 import * as api from '../api.ts';
 import { log } from '../log.ts';
+import { logCaught } from '../log-caught.ts';
 import { el, button } from './util.ts';
 import { TOOL_CARDS, type ToolIconId } from './launch-args.ts';
 import { toolIcon } from './icons-tools.ts';
@@ -243,7 +244,8 @@ export function createKeyRows(prefsPage: HTMLElement): KeyRowsPart {
         keyStatus = s;
         syncKeyRows();
       })
-      .catch(() => {
+      .catch((err: unknown) => {
+        logCaught('settings: saved keys', err);
         // Nothing to say: the rows simply claim no key.
       });
   }

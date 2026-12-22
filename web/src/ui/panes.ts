@@ -809,7 +809,9 @@ function clearAttentionIfPending(s: Slot): void {
 function ackSeen(pay: SessionPayload, sessionId: string): void {
   // Both channels per spec; both are idempotent server-side.
   pay.view?.sendSeen();
-  void api.markSeen(sessionId).catch(() => {});
+  void api.markSeen(sessionId).catch(() => {
+    // api.ts wrote the line; the next look at the pane acks again.
+  });
   st.markSeenLocally(sessionId);
 }
 

@@ -13,6 +13,7 @@
  */
 import * as st from '../state.ts';
 import * as api from '../api.ts';
+import { logCaught } from '../log-caught.ts';
 import { el, button, ArmedSet } from './util.ts';
 import { openLaunchDialog } from './launch.ts';
 import { openNewProjectDialog } from './newproject.ts';
@@ -94,7 +95,8 @@ export function initProjectsDrawer(host: HTMLElement): ProjectsDrawer {
       void api
         .getProjects()
         .then(st.setProjects)
-        .catch(() => {});
+        // A read that failed leaves the list as it was.
+        .catch((err: unknown) => logCaught('projects panel', err));
     }
     const s = sig();
     if (s === lastSig) return;

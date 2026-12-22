@@ -31,6 +31,7 @@
 import * as api from '../api.ts';
 import * as st from '../state.ts';
 import { formatError, log } from '../log.ts';
+import { logCaught } from '../log-caught.ts';
 import { el, button } from './util.ts';
 import {
   DISMISS_LABEL,
@@ -156,7 +157,8 @@ export function initPreviousExit(
       api
         .getSessions()
         .then((list) => st.setSessions(list))
-        .catch(() => {
+        .catch((err: unknown) => {
+          logCaught('previous exit: sessions', err);
           // The 3 s poll brings them anyway.
         });
       return;

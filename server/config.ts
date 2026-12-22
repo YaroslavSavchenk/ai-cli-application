@@ -6,7 +6,8 @@
  * AI_SM_DATA_DIR env var (must be an absolute path). Holds runtime.json,
  * last-port.json, projects.json, prefs.json, github.json, history.json,
  * session-settings/ (0700, wiped at boot), statusline-snapshots/ (0700, wiped
- * at boot), statusline-cache.json (0600, wiped at boot) and server.log.
+ * at boot), statusline-cache.json (0600, wiped at boot), server.log and
+ * problems.log. Every file in it: docs/app-data.md.
  *
  * File logging (the logger, levels, error rendering, the log budgets) lives in
  * the split server/config-log.ts (PLAN-QUALITY Q13); its importers take it
@@ -33,7 +34,7 @@ import {
 import { homedir } from 'node:os';
 import { basename, isAbsolute, join, resolve } from 'node:path';
 import { randomBytes } from 'node:crypto';
-import { oneLine, type Logger } from './config-log.ts';
+import { oneLine, PROBLEMS_LOG, type Logger } from './config-log.ts';
 
 export interface DataPaths {
   dataDir: string;
@@ -140,6 +141,8 @@ export interface DataPaths {
    */
   claudeProjectsDir: string;
   logFile: string;
+  /** Every `warn` and `error` line of server.log again, in one small file (Q20, server/config-log.ts). */
+  problemsFile: string;
   /**
    * The data dir's mode before `resolveDataPaths` tightened it to 0700
    * (`tightenDataDir`), for the boot log; undefined when nothing changed.
@@ -253,6 +256,7 @@ export function resolveDataPaths(): DataPaths {
     // AI_SM_DATA_DIR.
     claudeProjectsDir: join(claudeConfigDir(), 'projects'),
     logFile: join(dataDir, 'server.log'),
+    problemsFile: join(dataDir, PROBLEMS_LOG),
   };
 }
 
@@ -314,9 +318,9 @@ export function resolveWebDistDir(repoRoot: string): string {
  *
  * Called at BOOT from server/index.ts purely so a bad value refuses the start
  * with a reason in server.log, and lazily by server/fsbrowse.ts for the value
- * itself: a detached backend's stderr is /dev/null, and a module that threw at
- * IMPORT died before the logger existed and left an EMPTY log (measured
- * 2026-09-16).
+ * itself: a module that throws at IMPORT dies before the logger exists and
+ * leaves an EMPTY log (measured 2026-09-16) — its reason is only on stderr,
+ * which the user sees at the NEXT start (server/backend-stderr.ts).
  */
 export function resolveHomeBoundary(): string {
   const override = process.env['AI_SM_HOME_OVERRIDE'];
@@ -552,8 +556,11 @@ const SMALL_FILE_CHUNK_BYTES = 64 * 1024;
  * too late for both. A symlink (ELOOP) is 'unreadable': the app writes these
  * files itself, so a link is not ours. The read stops one byte past the cap,
  * so a file that grew after the fstat is refused too, never truncated.
+ *
+ * `tail` (Q20, a crashed backend's stderr): the LAST `maxBytes` bytes instead
+ * of a refusal, for a text whose end is what matters. The same judged open.
  */
-export function readSmallRegularFile(file: string, maxBytes: number): SmallFileRead {
+export function readSmallRegularFile(file: string, maxBytes: number, opts: { tail?: boolean } = {}): SmallFileRead {
   let fd: number;
   try {
     fd = openSync(file, fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW | fsConstants.O_NONBLOCK);
@@ -566,12 +573,14 @@ export function readSmallRegularFile(file: string, maxBytes: number): SmallFileR
   try {
     const stat = fstatSync(fd);
     if (!stat.isFile()) return { kind: 'unreadable', reason: 'not a regular file' };
-    if (stat.size > maxBytes) return tooLarge;
+    const tail = opts.tail === true;
+    if (stat.size > maxBytes && !tail) return tooLarge;
+    const start = Math.max(0, stat.size - maxBytes);
     const chunks: Buffer[] = [];
     let total = 0;
     for (;;) {
-      const buffer = Buffer.allocUnsafe(Math.min(SMALL_FILE_CHUNK_BYTES, maxBytes + 1 - total));
-      const read = readSync(fd, buffer, 0, buffer.length, total);
+      const buffer = Buffer.allocUnsafe(Math.min(SMALL_FILE_CHUNK_BYTES, maxBytes + (tail ? 0 : 1) - total));
+      const read = readSync(fd, buffer, 0, buffer.length, start + total);
       if (read === 0) break;
       total += read;
       if (total > maxBytes) return tooLarge;

@@ -127,17 +127,23 @@ at its end (`## From the scope doc (moved 2026-09-23)`).
   (D7) is one `debug` summary line a minute; a served `GET /api/fs/media`
   (200/206) is a `debug` access line, a failed or ≥ 1 s poll is written at once —
   `memory/decisions/log-everything.md`). `server.log`
-  is the backend's ONLY diagnostic channel; `<ISO> [level] [component]
+  holds everything; since Q20 (2026-12-22) `problems.log` repeats every
+  `warn` and `error` of backend, browser and pty-host (0600, 1 MiB, one older
+  generation) — the first file to read when something is wrong. What a process
+  prints before its logger exists, or from native code, goes to
+  `backend-stderr.log` / `pty-host-stderr.log` and is logged at the next
+  start. Shape: `<ISO> [level] [component]
   message`, levels `debug|info|warn|error`, `AI_SM_LOG_LEVEL` (default
   `debug`). **Never written:** the app
   token, the GitHub token, stored API keys, request/response bodies,
   `Authorization`, query-string values, PTY bytes (terminal I/O is byte
-  COUNTS, ≤ 1 line/s/session; the one exception, D6: a Claude launch that
+  COUNTS, one line per direction per session per minute plus one at its end; the one exception, D6: a Claude launch that
   exits non-zero within 3 s logs its first output line at WARN — ≤ 200 chars,
   escape-, control- and bidi-stripped), error MESSAGES of request failures (class +
   frames only). The browser logs through `POST /api/client-log` (authed;
   body ≤ 64 KiB → 413, ≤ 50 entries, message ≤ 2048 chars truncated,
-  lines one-lined, 200 entries/min); UI actions are logged as SHAPE, never
+  lines one-lined, 200 `debug`/`info` plus 300 `warn`/`error` entries/min;
+  lines a dead backend could not take wait in localStorage for the next page); UI actions are logged as SHAPE, never
   raw custom command text. Lines for requests without a valid token share
   ONE 60 lines/min budget (one limiter for HTTP and WS); a token-bearing
   request is never metered. Rotation 10 MiB → `.1` → `.2` (≤ 30 MiB total,
@@ -145,7 +151,8 @@ at its end (`## From the scope doc (moved 2026-09-23)`).
   secret" is the control. `launcher/run-update.ps1` stdout is piped in
   (≤ 64 KiB). Since D9 a second channel: the pty-host process writes its own
   `<dataDir>/pty-host.log` (same format, levels and rotation, honours
-  `AI_SM_LOG_LEVEL`) — lifecycle, ids, pids and counts only, never PTY bytes,
+  `AI_SM_LOG_LEVEL`; its warnings and errors also in `problems.log`, tagged
+  `[pty-host.log]`) — lifecycle, ids, pids and counts only, never PTY bytes,
   env, argv or its token. History: `memory/decisions/scope-history.md`
   § Architecture — Logging.
 - **Manual backend restart + "new version" notice; preflight first.**
@@ -156,7 +163,8 @@ at its end (`## From the scope doc (moved 2026-09-23)`).
   `npm install`), frontend build into `web/dist-next` (installed mode:
   verify the target bundle instead), then a **standby child**
   (`AI_SM_STANDBY=1`, messages-only IPC) that boots, binds nothing, reports
-  `standby-ready`. Any refusal = **`422 { error }`, old backend and
+  `standby-ready` (its stderr: `backend-stderr.standby.log`, opened by the
+  parent, renamed at `go`). Any refusal = **`422 { error }`, old backend and
   `web/dist` untouched** — the two logged exceptions: a restore whose own
   rename fails, and a `dist-prev` that vanished under the app. Then: swap dist, hand the
   sessions over (below), close the listener, `go`, wait for the child's
@@ -193,7 +201,7 @@ at its end (`## From the scope doc (moved 2026-09-23)`).
   idle exit, default 60 s) and `AI_SM_PTY_HOST_ORPHAN_MS` (orphan grace,
   default 10 min, floor 1 s), passed to the pty-host the backend starts.
   PTYs inherit none of them (nor `AI_SM_HOME_OVERRIDE`, nor the pty-host's
-  `AI_SM_PTY_HOST_BUILD`). UI: Settings → Background service
+  `AI_SM_PTY_HOST_BUILD`). Test-only since Q19: `AI_SM_PRUNE_DELAY_MS`. UI: Settings → Background service
   `Restart service`, toast + amber `Update` pill; the dialog can be hidden
   during the preflight, locked during reconnect. A page whose token is
   rejected without having asked for a restart probes `/health` for 5 s and
@@ -215,7 +223,9 @@ at its end (`## From the scope doc (moved 2026-09-23)`).
   § Architecture — Port.
 - **Windows-side launcher** (thin): reads the discovery file,
   health-checks, else starts the backend via `wsl.exe -d <distro> -- ...`,
-  waits for file + health, opens the UI. Distro and repo path precedence:
+  waits for file + health (polled about every 100 ms since Q21), opens the UI.
+  Every step with its duration, every failure and every fallback goes to
+  `launcher.log` beside `host.log` (Q20; no URL, token or path). Distro and repo path precedence:
   `AI_SM_DISTRO`/`AI_SM_REPO_PATH` → `launcher-config.json` beside the
   scripts (corrupt = ERROR) → derived from `$PSScriptRoot`
   (`\\wsl.localhost\<distro>\<path>\launcher`) → EMPTY defaults (nothing
@@ -244,10 +254,13 @@ at its end (`## From the scope doc (moved 2026-09-23)`).
   `copy-files\n<windows path>…` (origin locked, 1..100 paths,
   shape-checked, the whole message refused on the first bad path,
   `Clipboard.SetFileDropList`, `host.log` counts only, no clipboard READ,
-  no drag out); dark DWM window chrome. Tauri stays the later upgrade.
+  no drag out); dark DWM window chrome. `host.log` also has the start
+  timings, failed page loads, dead WebView2 processes and unhandled
+  exceptions (Q20); the window survives a UI-thread exception, but exits when
+  its lock-down could not be applied. Tauri stays the later upgrade.
   **A dev instance never touches the installed app** (user, 2026-09-26): a
   CLONE launch on a non-default `AI_SM_DATA_DIR` passes the fixed switch
-  `--dev-instance`, and the host keeps its staged copy, sentinel, `host.log`
+  `--dev-instance`, and the host keeps its staged copy, sentinel, `host.log`, `launcher.log`
   and WebView2 profile in `%LOCALAPPDATA%\ai-session-manager-dev\` (own
   browser process); the host takes that one exact switch and nothing else
   on its command line (the Restart path comes only from `relaunch.txt`).
@@ -287,7 +300,9 @@ at its end (`## From the scope doc (moved 2026-09-23)`).
   (`runtime.json`) and, since D9 P5, a live pty-host's (`pty-host.json`
   `appDir`, read in-distro, the token never crosses); reinstalling the
   running backend's version is refused (a pty-host's is not: it loaded all
-  its code at start). **Every `wsl.exe` call in the installer
+  its code at start). Since Q19 the installed app prunes by the same rule
+  itself, once per run, 60 s after its first window (`server/app-prune.ts`),
+  so versions no longer pile up between installs. **Every `wsl.exe` call in the installer
   helpers uses `--exec`**; tarball over stdin — no Windows path ever
   reaches a Linux command line. Backend **installed mode**:
   bundle version in the banner, no dependency check, bundled `web/dist`.

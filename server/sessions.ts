@@ -741,6 +741,8 @@ export class SessionManager {
       `${id} kill requested by ${by} (status ${session.info.status}, ` +
         `${session.clients.size} client(s) attached)`,
     );
+    // At a shutdown this process is gone before the PTY's exit is reported.
+    if (by === 'shutdown') flushOutputLog(this.#slog, id, session, true);
     this.#sessions.delete(id);
     session.destroyed = true;
     // D9 P3: a backend that dies before this PTY reports its exit must not

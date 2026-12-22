@@ -15,12 +15,18 @@
 #     PATH: nvm installs are invisible to non-interactive login shells
 #     (~/.bashrc returns before the nvm lines), so when the PATH node is
 #     missing or too old, source nvm.sh explicitly;
-#   - start the server in a NEW SESSION (setsid) with stdin/stdout/stderr
-#     on /dev/null so it survives wsl.exe (and this shell) exiting - the
+#   - start the server in a NEW SESSION (setsid) with stdin/stdout on
+#     /dev/null and stderr in a file, so it survives wsl.exe (and this shell) exiting - the
 #     backend must never die with the launcher console. (Its lifetime is
 #     bound to UI presence instead: it shuts itself down after the last
 #     window closes; see memory/decisions/lifecycle-bound-backend.md.)
-#     The server logs to $AI_SM_DATA_DIR/server.log itself.
+#     The server logs to $AI_SM_DATA_DIR/server.log itself;
+#   - keep what the server says on stderr (Q20): a backend that dies before its
+#     own logger exists, or in native code, says why nowhere else. It goes to
+#     $AI_SM_DATA_DIR/backend-stderr.log (0600), normally empty. What a previous
+#     run left there is first renamed to backend-stderr.prev.log, which the
+#     server reads and removes at boot. Best effort: when the file cannot be
+#     made, stderr goes to /dev/null and the backend starts all the same.
 #
 # Exit codes (mapped to messages in launch.ps1):
 #   0  started (detached; launcher polls runtime.json + /health for truth)
@@ -76,6 +82,37 @@ else
   NODE=node
 fi
 
+# Opens fd 3 on a fresh backend-stderr.log, or fails (then nothing is open).
+# Runs in this shell, so it puts umask and noclobber back: the server inherits
+# the umask. The name has to be free before the open: noclobber refuses an
+# existing regular file and opens a free name with O_EXCL (so never through a
+# dangling symlink), but it OPENS any other thing it finds there - and opening
+# a FIFO nobody reads waits forever.
+open_stderr_file() {
+  local file="$DATADIR/backend-stderr.log" mask opened=1
+  mask="$(umask)"
+  umask 077
+  [ -d "$DATADIR" ] || mkdir -p -- "$DATADIR"
+  if [ -f "$file" ] && [ ! -L "$file" ] && [ -s "$file" ]; then
+    # -T: a directory at the .prev name is an error, not a place to move into.
+    # When this fails the old file stays, and nothing is opened below.
+    mv -f -T -- "$file" "$DATADIR/backend-stderr.prev.log"
+  else
+    # Empty, or not a plain file: removes the name itself, never a link's target.
+    rm -f -- "$file"
+  fi
+  # -L besides -e: a symlink to nothing does not "exist".
+  if [ ! -e "$file" ] && [ ! -L "$file" ]; then
+    set -C
+    exec 3>"$file"
+    opened=$?
+    set +C
+  fi
+  umask "$mask"
+  return "$opened"
+}
+open_stderr_file 2>/dev/null || exec 3>/dev/null
+
 export AI_SM_DATA_DIR="$DATADIR"
 # NOTE: foreground `setsid --fork`, deliberately NOT `setsid ... &`.
 # On current WSL2, processes backgrounded with `&` through a
@@ -85,5 +122,5 @@ export AI_SM_DATA_DIR="$DATADIR"
 # waits for the intermediate setsid parent, so by the time bash (and
 # wsl.exe) exit, the server is already reparented to init in its own
 # session - and survives.
-setsid --fork nohup "$NODE" server/index.ts </dev/null >/dev/null 2>&1
+setsid --fork nohup "$NODE" server/index.ts </dev/null >/dev/null 2>&3 3>&-
 exit 0

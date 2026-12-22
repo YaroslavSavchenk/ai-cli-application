@@ -67,7 +67,8 @@ path):
   and the connection token; 0600), its socket (0600), the secret its single-instance
   lock is named after (0600), and its own log (lifecycle and counts only —
   never terminal bytes, environment, arguments or the token; rotated like
-  `server.log`). The backend sets an existing data directory it owns to mode
+  `server.log`; its warnings and errors also go to `problems.log`). The backend
+  sets an existing data directory it owns to mode
   0700, which the session holder requires; with a directory it may not use
   (another owner, other modes, or a path too long for a Unix socket) the
   sessions run inside the backend as before, and `server.log` says why once
@@ -87,10 +88,44 @@ path):
   and rejected upgrades share a budget of 60 log lines per minute**, after which
   the file says how many it suppressed. The budget keys on the auth token, not
   on the status code, so `/health` and the page itself are metered too — and a
-  request that carried the token is never metered, whatever it answered.
-  Terminal input and PTY output are summarized once a second as byte counts. Secrets are never written to it: not the auth
+  request that carried the token is never metered, whatever it answered. The
+  browser's own lines have a budget too, for all windows together: 200 `debug`
+  and `info` lines a minute, and a separate 300 for `warn` and `error`.
+  Terminal input and PTY output are summarized as byte counts: at most one line
+  per direction per session per minute, and one when the session ends. After
+  a power-off the empty (NUL) bytes it can leave at the end are removed and a
+  line cut short is ended, so the next start's first line stands on its own and
+  a search does not take the log for a binary file. Secrets are never written to it: not the auth
   token, the GitHub token, request bodies, `Authorization` headers,
   query-string values, or PTY input/output
+- `problems.log` — **look here first when something went wrong**: every `warn`
+  and `error` line of `server.log` again, the browser's (`[client]`) included,
+  and those of `pty-host.log` (tagged `[pty-host.log]`). Same format, mode 0600;
+  created by the first such line. Rotated at 1 MiB with one older generation
+  (`problems.log.1`); two processes write to it, so it can pass 1 MiB for a
+  second before it rotates. A request without the auth token never puts a
+  line here, only in `server.log`: any web page can send one. `server.log` has
+  the lines around each one
+- `backend-stderr.log`, `backend-stderr.prev.log`, `backend-stderr.standby.log`
+  — what the backend printed on its error output, normally empty (mode 0600):
+  the only trace of a backend that died before it could log, or in native code.
+  The launcher starts a fresh `backend-stderr.log` and renames what the previous
+  run left to `backend-stderr.prev.log`; the starting backend writes the end of
+  that into its log as one warning — it can be a harmless one from Node — and
+  removes the file. `.standby.log` belongs to the replacement during a restart,
+  and becomes `backend-stderr.log` when it takes over
+- `pty-host-stderr.log` — the same for the session holder: the backend that
+  started it writes what is in it to its log when the session holder ends, or
+  the next one to start does. `pty-host-stderr.new.log` while one is starting
+- `app/` — the installed app (installed app only): one directory per version
+  and `current`, the link to the one that starts. A minute after the first
+  window of a run opens, old versions are removed; the running one, the one
+  `current` names, any a process still runs from (the session holder included)
+  and the newest previous one stay. On any doubt nothing is removed — a Setup
+  at work, or a process of the same user that may run from there — and
+  `server.log` says why under `[cleanup]`. The same run removes `journal.json`
+  and `previous.json`, files of a feature that is gone — only when their content
+  is the session journal the app once wrote
 
 
 How the files behave across a restart and after WSL stops:

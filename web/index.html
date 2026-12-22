@@ -22,9 +22,6 @@
         background: #161826;
       }
     </style>
-  </head>
-  <body>
-    <div id="app"></div>
     <!--
       The AUTH_TOKEN placeholder below is replaced with the real auth token by
       the backend when it serves / from web/dist. It must survive the Vite
@@ -33,6 +30,51 @@
     <script>
       window.__AUTH__ = '__AUTH_TOKEN__';
     </script>
+    <!--
+      Boot check (Quality Q20): a script or stylesheet that does not load, or a
+      bundle that throws before src/log.ts listens, leaves an empty window that
+      cannot report itself. This does, in one POST once the page has settled.
+      It stands above every script and stylesheet the page loads, or it would
+      miss one. A thrown error is src/log.ts's from the moment that sets
+      __LOG_LIVE__; a file that did not load is always this check's. The same
+      script is in both pages (tests/ui/ui-boot-check.test.ts).
+    -->
+    <script>
+      (() => {
+        const entries = [];
+        const note = (text) =>
+          entries.push({
+            level: 'error',
+            at: new Date().toISOString(),
+            message: `page ${location.pathname}: ${text}`
+              .replace(/([?&](?:token|ticket)=)[^\s&'"`]*/gi, '$1…')
+              .replace(/(:\/\/[^\s?]*)\?[^\s'"():]*/g, '$1')
+              .slice(0, 2048),
+          });
+        addEventListener(
+          'error',
+          (e) => {
+            const from = e.target;
+            if (/^(SCRIPT|LINK)$/.test(from.tagName)) note(`${from.src || from.href} did not load`);
+            else if (from === window && !window.__LOG_LIVE__)
+              note(`uncaught: ${e.error?.stack ?? e.message} at ${e.filename}:${e.lineno}:${e.colno}`);
+          },
+          true,
+        );
+        addEventListener('load', () => {
+          if (entries.length === 0) return;
+          fetch('/api/client-log', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json', 'x-auth-token': window.__AUTH__ },
+            body: JSON.stringify({ entries }),
+            keepalive: true,
+          }).catch(() => {}); // The backend is gone too: nobody is left to tell.
+        });
+      })();
+    </script>
+  </head>
+  <body>
+    <div id="app"></div>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

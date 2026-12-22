@@ -21,7 +21,7 @@ import { parsePermissionMode, type SessionSettingsStore } from './session-settin
 import type { AgentsWatcher } from './agents.ts';
 import type { Logger } from './config-log.ts';
 import { parseSessionMeta, rescanGap } from './sessions-meta.ts';
-import { newSession, syncPending, type Session } from './sessions-state.ts';
+import { flushOutputLog, newSession, syncPending, type Session } from './sessions-state.ts';
 import type { PtyEntrySummary, PtyExitRecord } from './pty-table.ts';
 import type { PtyHost } from './pty-host-api.ts';
 
@@ -64,6 +64,7 @@ export function detachSessions(ctx: AdoptContext): void {
   let running = 0;
   for (const [id, session] of ctx.sessions) {
     ctx.flushMeta(id, session);
+    flushOutputLog(ctx.slog, id, session, true); // The next backend counts from zero.
     if (session.ptyLive) running += 1;
   }
   ctx.host.detach();

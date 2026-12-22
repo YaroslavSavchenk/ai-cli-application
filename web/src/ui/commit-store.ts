@@ -33,6 +33,7 @@
  * frontend-terminal-quirks).
  */
 import * as st from '../state.ts';
+import { logCaught } from '../log-caught.ts';
 import { messageOf } from './fs-model.ts';
 import { promiseOf } from './util.ts';
 import type { GitCommitDiffResponse, GitCommitResponse } from '../../../shared/protocol.ts';
@@ -133,6 +134,7 @@ export function syncCommit(hash: string | null, root: string | null): void {
       landed();
     })
     .catch((err: unknown) => {
+      logCaught('commit view', err);
       if (gen !== generation) return;
       entry.commit = { k: 'error', message: messageOf(err) };
       landed();
@@ -166,6 +168,7 @@ export function askDiff(path: string): void {
       landed(path);
     })
     .catch((err: unknown) => {
+      logCaught('commit view: diff', err);
       if (gen !== generation) return;
       entry.diffs.set(path, { k: 'error', message: messageOf(err) });
       landed(path);

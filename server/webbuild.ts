@@ -397,8 +397,8 @@ export function revertFrontend(opts: Pick<WebBuildOptions, 'webDistDir' | 'log'>
     if (hasDist) {
       try {
         renameSync(nextDir, opts.webDistDir); // Better the new build than none.
-      } catch {
-        // Already reported: the line above is the one that matters.
+      } catch (cause) {
+        log('error', `nor the new one: the app has no frontend to serve until the next build: ${describeError(cause)}`);
       }
     }
     return;

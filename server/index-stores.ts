@@ -178,14 +178,14 @@ export function createStores({
   try {
     githubApiBase = resolveGithubApiBase();
   } catch (err) {
-    // The reason must reach server.log: in production this process is started as
-    // `setsid --fork nohup node server/index.ts </dev/null >/dev/null 2>&1`
-    // (launcher/start-backend.sh), so stderr goes to /dev/null and the user would
-    // otherwise see only the launcher's "did not become healthy" timeout. The
+    // The reason must reach server.log: in production this process is started
+    // detached (launcher/start-backend.sh) and its stderr is read only at the
+    // next start, so the user would otherwise see only the launcher's "did not
+    // become healthy" timeout. The
     // message never carries a credential (the embedded-credential branch of
     // assertLoopbackApiBase refuses without echoing the value).
     log('error', `refusing to start: ${err instanceof Error ? err.message : String(err)}`);
-    throw err; // unchanged otherwise: uncaught at module eval -> stderr + exit 1.
+    throw err; // index.ts's uncaughtException handler: logged, stderr, exit 1.
   }
   if (githubApiBase !== DEFAULT_GITHUB_API_BASE) {
     log('warn', `github REST api base overridden via AI_SM_GITHUB_API_BASE: ${githubApiBase}`);

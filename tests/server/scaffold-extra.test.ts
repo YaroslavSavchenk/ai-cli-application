@@ -24,11 +24,13 @@
  */
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdir, realpath } from 'node:fs/promises';
+import { chmod, mkdir, realpath } from 'node:fs/promises';
 import { join } from 'node:path';
-import { validateCloneUrl, cloneRepo, ScaffoldError } from '../../server/scaffold.ts';
+import { validateCloneUrl, cloneRepo, removeOwnDir, ScaffoldError } from '../../server/scaffold.ts';
 import { isSafeSegment } from '../../server/fsbrowse.ts';
-import { api, startTestServer, type TestServer, makeTempDir, removeTempDir, exists } from '../helpers/helpers.ts';
+import { SKIP_IF_ROOT, api, startTestServer, type TestServer, makeTempDir, removeTempDir, exists } from '../helpers/helpers.ts';
+
+const noLog = (): void => undefined;
 
 let server: TestServer;
 let work: string;
@@ -111,13 +113,13 @@ test('cloneRepo cleanup: a failed clone removes a WE-created dest but NEVER a pr
 
   // (A) a dest WE create is removed when the clone fails.
   const created = join(work, 'clone-we-created');
-  await assert.rejects(cloneRepo(badUrl, created), (e: unknown) => e instanceof ScaffoldError);
+  await assert.rejects(cloneRepo(badUrl, created, noLog), (e: unknown) => e instanceof ScaffoldError);
   assert.equal(await exists(created), false, 'a dest git/we created is cleaned up on clone failure');
 
   // (B) a pre-existing (empty) dest is NEVER removed when the clone fails.
   const preexisting = join(work, 'clone-preexisting');
   await mkdir(preexisting);
-  await assert.rejects(cloneRepo(badUrl, preexisting), (e: unknown) => e instanceof ScaffoldError);
+  await assert.rejects(cloneRepo(badUrl, preexisting, noLog), (e: unknown) => e instanceof ScaffoldError);
   assert.ok(await exists(preexisting), 'a pre-existing dest is NEVER removed on clone failure');
 });
 
@@ -170,4 +172,19 @@ test('POST /api/fs/mkdir: NUL/control + over-length names -> 400; a 255-char seg
   const ok = await api(server, 'POST', '/api/fs/mkdir', { parent: work, name: okName });
   assert.equal(ok.status, 201, `255-char single segment must be 201, got ${ok.status} ${JSON.stringify(ok.body)}`);
   assert.ok(await exists(join(work, okName)), '255-char directory created');
+});
+
+test('a folder of a failed clone that cannot be removed is one warning naming it, never a throw', { skip: SKIP_IF_ROOT }, async () => {
+  const parent = join(work, 'locked');
+  const left = join(parent, 'half-a-clone');
+  await mkdir(left, { recursive: true });
+  const lines: string[] = [];
+  await chmod(parent, 0o500);
+  try {
+    removeOwnDir(left, (level, message) => lines.push(`${level} ${message}`));
+  } finally {
+    await chmod(parent, 0o700);
+  }
+  assert.ok(await exists(left));
+  assert.deepEqual(lines, [`warn the folder of a failed project creation or clone could not be removed (EACCES): ${left}`]);
 });

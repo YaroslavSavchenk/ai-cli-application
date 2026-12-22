@@ -225,12 +225,13 @@ type InstallerCurrent =
  * realpath; a target one level down is not a sibling).
  *
  * The ONE definition of "the installer's `current`" (Nocturne D9 P5), for
- * three users: the update probe (does it point somewhere else?), the restart
- * preflight `resolveInstalledTarget` (which also logs `why`), and the
- * status-line command of installed mode (`statuslinePaths`: paths that must
- * outlive this version dir).
+ * four users: the update probe (does it point somewhere else?), the restart
+ * preflight `resolveInstalledTarget` (which also logs `why`), the status-line
+ * command of installed mode (`statuslinePaths`: paths that must outlive this
+ * version dir), and the removal of old versions (Quality Q19,
+ * server/app-prune.ts).
  */
-function installerCurrent(appDir: string): InstallerCurrent {
+export function installerCurrent(appDir: string): InstallerCurrent {
   let here: string;
   try {
     here = realpathSync(appDir);

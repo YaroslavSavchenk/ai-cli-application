@@ -145,7 +145,9 @@ whatever a live backend is using + whatever a live pty-host (the process that
 keeps the sessions through a restart or an update, Nocturne D9) still runs
 from (`pty-host.json` `appDir`, read inside the distro: that file also holds
 the token that owns every session, and only the directory crosses to
-Windows). A stale file whose pid is gone protects nothing. Reinstalling the
+Windows). A stale file whose pid is gone protects nothing. The app applies the
+same rule itself a minute after its first window (`server/app-prune.ts`), so
+the version the old backend ran from goes then. Reinstalling the
 version only a pty-host runs from is allowed: it loaded all its code when it
 started.
 

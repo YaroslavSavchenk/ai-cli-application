@@ -49,6 +49,7 @@
  * owns the body.
  */
 import * as st from '../state.ts';
+import { logCaught } from '../log-caught.ts';
 import { el, button } from './util.ts';
 import { diffBox } from './commit-view.ts';
 import { fetchDiff, type Asked } from './commit-store.ts';
@@ -167,6 +168,7 @@ export function filePaneBody(path: string, id: string, onDirtyFlip: () => void):
       buildField(unsaved ?? (res.changed ? res.text : ''));
     })
     .catch((err: unknown) => {
+      logCaught('file pane: open', err);
       outstanding -= 1;
       const unsaved = st.editText(id);
       if (unsaved !== undefined) {
@@ -303,6 +305,7 @@ export function filePaneBody(path: string, id: string, onDirtyFlip: () => void):
         if (held) textarea?.focus();
       })
       .catch((err: unknown) => {
+        logCaught('file pane: save', err);
         outstanding -= 1;
         saving = false;
         const message = messageOf(err);
@@ -347,6 +350,7 @@ export function filePaneBody(path: string, id: string, onDirtyFlip: () => void):
         textarea?.focus();
       })
       .catch((err: unknown) => {
+        logCaught('file pane: load from disk', err);
         outstanding -= 1;
         // The read failed, so there is nothing to replace the text WITH. The
         // field and the typed text stay, the reason is stated, and `Overwrite`
@@ -390,6 +394,7 @@ export function filePaneBody(path: string, id: string, onDirtyFlip: () => void):
         setText(res.text);
       })
       .catch((err: unknown) => {
+        logCaught('file pane: follow', err);
         outstanding -= 1;
         // Stale, exactly as above: a refusal to a question this body has
         // already moved past says nothing about what it holds now.
@@ -523,6 +528,7 @@ export function diffPaneBody(root: string, hash: string, path: string): PaneBody
       draw();
     })
     .catch((err: unknown) => {
+      logCaught('file pane: diff', err);
       asked = { k: 'error', message: messageOf(err) };
       draw();
     });

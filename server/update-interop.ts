@@ -194,8 +194,9 @@ export function createInteropLauncher(opts: InteropLauncherOptions): LaunchSetup
     } catch (err) {
       try {
         rmSync(stageLinux, { recursive: true, force: true });
-      } catch {
-        // Best effort: the original failure is the one worth reporting.
+      } catch (cause) {
+        // The original failure is the one reported; this one leaves the Setup's ~100 MB in %TEMP%.
+        log('warn', `the staged update could not be removed from the Windows temp directory (${errorClass(cause)})`);
       }
       if (err instanceof UpdateFailure) throw err;
       throw new UpdateFailure(

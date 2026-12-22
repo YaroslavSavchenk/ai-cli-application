@@ -20,7 +20,7 @@ health-checks the discovered port on `http://127.0.0.1:<port>/health`, and:
     popup on the silent path.
 - **absent or stale** (dead pid / failed health) → starts the backend
   **detached** (`setsid`, via `start-backend.sh`), waits for
-  runtime.json + health, then opens the UI (same three tiers).
+  runtime.json + health (a poll about every 100 ms), then opens the UI (same three tiers).
 
 The backend is never a child of the launcher or the browser window — it
 starts in its own session and outlives the launcher console. Its lifetime
@@ -45,9 +45,9 @@ launcher still reads the port from runtime.json, nothing is hardcoded. Always
 | --- | --- |
 | `make-shortcut.ps1` | run once: creates the "AI Session Manager" shortcuts (and stamps their `System.AppUserModel.ID`) |
 | `launch-silent.vbs` | what the shortcuts run — fully hidden launch, no console ever |
-| `launch.ps1` | the actual launcher logic (all switches + the three UI tiers) |
+| `launch.ps1` | the actual launcher logic (all switches + the three UI tiers); writes `launcher.log` |
 | `launch.cmd` | visible/debug path: same launcher with a console you can read |
-| `config-common.ps1` | shared distro / app-path resolution (env → config file → derived → nothing) and the allow-list every value passes; dot-sourced by both PowerShell scripts, and by every installer helper |
+| `config-common.ps1` | shared distro / app-path resolution (env → config file → derived → nothing) and the allow-list every value passes, and the writer of `launcher.log`; dot-sourced by both PowerShell scripts, and by every installer helper |
 | `start-backend.sh` | Linux side: detached (`setsid`) backend start; prefers a bundled runtime, falls back to PATH/nvm |
 | `run-update.ps1` | Windows side of the in-app update: re-hashes the Setup exe the backend downloaded, then runs it silently (`/SILENT /SUPPRESSMSGBOXES /NORESTART /LOG=`) and removes the staging directory |
 | `build-host.ps1` | one-time build of the native WebView2 host (fetches the WebView2 SDK, compiles with the in-box csc — no .NET SDK) |
@@ -146,6 +146,15 @@ Its exit codes, as `launch.ps1` maps them to messages:
 | 11 | no usable node found (PATH and nvm both checked) |
 | 12 | a node was found, but older than 24 |
 | 13 | the data dir argument was not absolute after shell expansion |
+
+It also keeps what the backend says on **stderr** (Q20), in
+`<data dir>/backend-stderr.log` (0600): a backend that dies before its own
+logger exists, or in native code, says why nowhere else. The file is normally
+empty. When it is not, the next start first renames it to
+`backend-stderr.prev.log` (replacing an older one), which the backend reads and
+removes at boot. Neither name is ever written through a symlink, and when the
+file cannot be made the backend starts all the same, its stderr on
+`/dev/null`.
 
 11 and 12 are developer-clone codes: an installed bundle carries its own
 runtime, so seeing either one there means the bundle is incomplete — reinstall.
@@ -458,16 +467,16 @@ host is optional, it only upgrades the taskbar icon.
 
 The host writes two files under `%LOCALAPPDATA%\ai-session-manager\`:
 `host-ready` (its pid, once the window is coming up — the launcher waits for
-this to confirm Tier 1 succeeded) and `host.log` (UTC-stamped fatal/init
-diagnostics). The launcher writes a third there, `relaunch.txt` (the
-relaunch record above). Its WebView2 profile lives in
+this to confirm Tier 1 succeeded) and `host.log` (see [Logs](#logs)). The
+launcher writes two more there, `relaunch.txt` (the relaunch record above) and
+`launcher.log`. Its WebView2 profile lives in
 `%LOCALAPPDATA%\ai-session-manager\webview2\`.
 
 **A dev instance beside the installed app.** A launch from the clone
 (`launch.ps1` run off the `\\wsl.localhost\…` share) on any backend data dir
 other than the default is a second instance, and its host keeps all of the
-above — the staged exe copy, `host-ready`, `host.log`, `relaunch.txt` and
-the WebView2 profile — in `%LOCALAPPDATA%\ai-session-manager-dev\` instead, so it gets its
+above — the staged exe copy, `host-ready`, `host.log`, `launcher.log`,
+`relaunch.txt` and the WebView2 profile — in `%LOCALAPPDATA%\ai-session-manager-dev\` instead, so it gets its
 own WebView2 browser process and never touches the installed app's folder.
 The dev flow, from the repo root inside WSL, after `build-host.ps1` (bash
 must pass `\$env` through untouched and fill in the `$(wslpath …)` itself):
@@ -602,11 +611,62 @@ After regenerating, re-run `make-shortcut.ps1` so the Windows-local copy at
 display) picks up the new bytes. Web icon changes need a `npm run build` to
 reach the dist root.
 
+## Logs
+
+Two files on the Windows side, in `%LOCALAPPDATA%\ai-session-manager\`
+(`…-dev\` for a dev instance), in the line shape of the backend's
+`server.log`: UTC ISO time with milliseconds, `[info]` / `[warn]` / `[error]`,
+text. Neither ever holds a token, a full URL or a user path. In `launcher.log`
+only the app's own folders are named (`<data dir>`, `<launcher>`, `<app>`); any
+other path becomes `<path>` and may take the rest of its line with it.
+
+**`launcher.log`** — every launch (Q20): how long PowerShell took to start,
+one line per step with its duration, and the total. Every error, every warning
+box and every fall-through to the Edge window or the browser is there with its
+reason; the silent launcher has no console to show one. 1 MB, plus one older
+generation (`launcher.log.1`); when that one cannot be replaced the log is
+emptied instead. Writing it never fails a launch. `-Status`
+writes nothing. A normal start:
+
+    2026-12-22T20:41:35.180Z [info] launch started (ai-session-manager); PowerShell took 328 ms to start
+    2026-12-22T20:41:35.270Z [info] step list the distros: 49 ms (1 found)
+    2026-12-22T20:41:35.352Z [info] step read the runtime info: 79 ms (none)
+    2026-12-22T20:41:35.863Z [info] step start-backend: 508 ms (started)
+    2026-12-22T20:41:36.383Z [info] step wait until the backend is healthy: 519 ms (healthy after 4 polls)
+    2026-12-22T20:41:36.415Z [info] step prepare the window program: 29 ms (in place)
+    2026-12-22T20:41:36.714Z [info] step start the window until it is ready: 298 ms (ready, pid 4242)
+    2026-12-22T20:41:36.716Z [info] launch done in 1633 ms, opened the app window
+
+Most of the wait for a healthy backend is not the backend: it listens within
+20 ms, but Windows opens its side of a new WSL port only some 0.3–0.8 s later.
+A connect that comes too early is worse than none — Windows retries it for
+about two seconds before it says no — so each poll first tries the port for
+50 ms.
+
+**`host.log`** — the window: its start (`timing: window shown / WebView2 ready
+/ first page loaded after N ms`, counted from the start of its process), a
+page load that failed with its WebView2 status, a WebView2 process that died
+or hangs with its kind and reason, and any exception nobody caught. Exceptions
+are written as class and code, never as their message (a file error's message
+is the path). An exception in a window event does not close the window —
+closing it would end the sessions — unless the window never came up; one on
+another thread ends the process, and the line says so. A window whose
+lock-down (dev tools off, new windows and permissions answered by the host)
+fails exits before it is ready, and the launcher goes on to Edge.
+
+The two clocks are not the same one: these files use Windows' time,
+`server.log` the distro's, and WSL's can be a second or two off.
+
+`AI_SM_LAUNCHER_LOG_DIR` (another folder for `launcher.log`) is a test hook,
+like `AI_SM_MSGBOX_TEST`.
+
 ## Troubleshooting
 
 - **Error box appeared** (silent launch failed) → run `launch.cmd` for the
   full console story; the box text names the same cause.
-- Backend log: `~/.ai-session-manager/server.log` inside the distro.
+- What a launch did, and why it failed: `launcher.log` ([Logs](#logs)).
+- Backend log: `~/.ai-session-manager/server.log` inside the distro. A backend
+  that does not start at all: `backend-stderr.log` beside it.
 - `launch.cmd -Status` says stale → the backend crashed or was SIGKILLed;
   the next plain launch starts a fresh one automatically, and the sessions
   the crash cut short are in the session history, ready to resume.

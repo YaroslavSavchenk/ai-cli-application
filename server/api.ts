@@ -85,6 +85,7 @@ import {
   CLIENT_LOG_MAX_ENTRIES,
   CLIENT_LOG_MAX_MESSAGE,
   CLIENT_LOG_MAX_PER_MINUTE,
+  CLIENT_LOG_MAX_PROBLEMS_PER_MINUTE,
 } from './api-app.ts';
 import { githubRoutes } from './api-github.ts';
 import { projectRoutes } from './api-projects.ts';
@@ -104,6 +105,7 @@ export {
   CLIENT_LOG_MAX_ENTRIES,
   CLIENT_LOG_MAX_MESSAGE,
   CLIENT_LOG_MAX_PER_MINUTE,
+  CLIENT_LOG_MAX_PROBLEMS_PER_MINUTE,
 } from './api-app.ts';
 
 /**
@@ -275,15 +277,20 @@ export function createRequestHandler(
   // Global (all clients) client-log budget: a fixed window, so a runaway page
   // cannot fill the disk. The SAME window machinery the access log uses — one
   // policy, one implementation. State lives with the handler, not a request.
-  const allowClientEntry = createWindowLimiter({
-    log: clientLog,
-    max: CLIENT_LOG_MAX_PER_MINUTE,
-    ...(deps.now !== undefined ? { now: deps.now } : {}),
-    exceeded: (max) =>
-      `rate limit reached (${max} entries/minute); ` +
-      'further client entries are dropped until the window resets',
-    summary: (n) => `suppressed ${n} client log entr(ies) in the last window`,
-  });
+  // TWO of them (Q20): debug and info lines can never use up what a warning or
+  // an error needs, and a page that repeats one error is still bounded.
+  const clientBudget = (max: number, what: string): (() => boolean) =>
+    createWindowLimiter({
+      log: clientLog,
+      max,
+      ...(deps.now !== undefined ? { now: deps.now } : {}),
+      exceeded: () =>
+        `rate limit reached (${max} ${what}entries/minute); ` +
+        `further client ${what}entries are dropped until the window resets`,
+      summary: (n) => `suppressed ${n} client ${what}log entr(ies) in the last window`,
+    });
+  const allowClientEntry = clientBudget(CLIENT_LOG_MAX_PER_MINUTE, '');
+  const allowClientProblem = clientBudget(CLIENT_LOG_MAX_PROBLEMS_PER_MINUTE, 'warn/error ');
 
   // Budget for UNAUTHENTICATED log lines, shared with the ws upgrade handler.
   const allowRefusalLine = deps.allowRefusalLine;
@@ -312,8 +319,9 @@ export function createRequestHandler(
    *     forge a second, fully-shaped log line — then truncated to
    *     CLIENT_LOG_MAX_MESSAGE characters;
    *   - past CLIENT_LOG_MAX_ENTRIES the rest of the batch is dropped;
-   *   - past CLIENT_LOG_MAX_PER_MINUTE entries in the current minute everything
-   *     is dropped, with exactly ONE warn line per window.
+   *   - past CLIENT_LOG_MAX_PER_MINUTE debug/info entries in the current
+   *     minute those are dropped, and past CLIENT_LOG_MAX_PROBLEMS_PER_MINUTE
+   *     warn/error entries those, each with exactly ONE warn line per window.
    */
   function writeClientLog(entries: unknown[]): void {
     const accepted = entries.slice(0, CLIENT_LOG_MAX_ENTRIES);
@@ -324,12 +332,12 @@ export function createRequestHandler(
       );
     }
     for (const raw of accepted) {
-      if (!allowClientEntry()) continue;
       const entry = (typeof raw === 'object' && raw !== null ? raw : {}) as Partial<ClientLogEntry>;
       const level: LogLevel =
         typeof entry.level === 'string' && (LOG_LEVELS as readonly string[]).includes(entry.level)
           ? (entry.level as LogLevel)
           : 'info';
+      if (!(level === 'warn' || level === 'error' ? allowClientProblem() : allowClientEntry())) continue;
       const message = oneLine(typeof entry.message === 'string' ? entry.message : '').slice(
         0,
         CLIENT_LOG_MAX_MESSAGE,
@@ -478,7 +486,15 @@ export function createRequestHandler(
       return;
     }
     // Path traversal protection: resolve inside webDistDir only.
-    const decoded = decodeURIComponent(pathname);
+    let decoded: string;
+    try {
+      decoded = decodeURIComponent(pathname);
+    } catch {
+      // A malformed escape (`/text%zz`), which any web page can send: a plain
+      // refusal, not a failure of this server (the access line says it).
+      sendError(res, 400, 'bad request');
+      return;
+    }
     const resolved = normalize(join(webDistDir, decoded));
     if (!resolved.startsWith(webDistDir + sep)) {
       sendError(res, 403, 'forbidden');
@@ -596,7 +612,9 @@ export function createRequestHandler(
         // The media viewer (D7): a video plays as a run of Range requests and
         // every seek starts a new one. A refusal stays info (or error).
         (route === '/api/fs/media' && (status === 200 || status === 206));
-      httpLog(status >= 500 ? 'error' : quiet ? 'debug' : 'info', parts.join(' '));
+      // `error` goes to problems.log: never for a caller without the token (Q20).
+      const failed = status >= 500 && authenticated.has(res);
+      httpLog(failed ? 'error' : quiet ? 'debug' : 'info', parts.join(' '));
     });
 
     handle(req, res).catch((err: unknown) => {
@@ -611,12 +629,14 @@ export function createRequestHandler(
       // the runtime) — the MESSAGE is not, and errorFrames() drops it.
       const kind = errorClass(err);
       const frames = errorFrames(err);
-      // Reachable without a token (a malformed %-escape in a static path throws
-      // a URIError), so an UNAUTHENTICATED throw shares the budget. An
-      // authenticated one — a body that fails to parse — is always written.
+      // Reachable without a token (an unparseable request target, `//[`), so an
+      // UNAUTHENTICATED throw shares the budget and is `info`, as a refused
+      // upgrade is in server/ws.ts: warn and error lines also go to
+      // problems.log, which no web page may write into (Q20 security review).
+      // An authenticated one — a body that fails to parse — is always written.
       if (mayLog(res)) {
         log(
-          'error',
+          authenticated.has(res) ? 'error' : 'info',
           `request ${req.method ?? '?'} ${route} failed (${kind})${frames === '' ? '' : ` ${frames}`}`,
         );
       }

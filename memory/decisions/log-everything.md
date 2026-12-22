@@ -1,13 +1,22 @@
 ---
 type: decision
 created: 2026-09-06
-updated: 2026-09-23
+updated: 2026-12-22
 tags: [logging, observability, security, backend, frontend]
 ---
-# Log everything — server.log as the single diagnostic channel
+# Log everything — server.log holds it all, problems.log the part that matters
 
 **Status:** decided (2026-09-06, user's call: "ik wil dat jij ook logging
 toevoegt, dat alles gelogd wordt").
+**Amended 2026-12-22 (user: "betere logging", "er moeten ook logging zijn voor
+errors"; PLAN-QUALITY Q20):** byte counts go from one line a second to one a
+minute per session (they were 81 % of the file). `problems.log` repeats every
+warning and error of backend, browser and pty-host. Errors that left no trace
+are now caught: a backend or pty-host dying before its logger (stderr files),
+the launcher (`launcher.log`), the app window (`host.log`), a page whose script
+never loads (inline check), lines written while the backend was down
+(localStorage). A request without the token may never write a warning or error:
+any web page could otherwise push the real ones out of `problems.log`.
 **Amended 2026-09-23 (user's call "poll lines quieter", answering the P0
 measurement of `.claude/plans/PLAN-QUALITY.md`; the shape is the
 orchestrator's refinement, because the default level is `debug`):** a
@@ -48,7 +57,8 @@ must be readable from the log's first lines next time.
   `[client]`): errors, unhandled rejections, every API call + status, WS
   open/close/reconnect, UI actions as SHAPE.
 - Bytes are never logged: terminal input and PTY output become byte counts
-  aggregated at most once per second per session.
+  aggregated to one line per direction per session per minute, plus one at
+  its end (once per second until 2026-12-22).
 
 ## Redaction rules (the real control — 0600 is not, see [[wsl-0600-not-a-boundary]])
 
@@ -76,7 +86,7 @@ upgrades) share one window budget of 60 lines/min, then a single
 suppression count; authenticated lines are never metered. Metering on
 STATUS (4xx) was the first version — the auditor showed unmetered
 unauthenticated 2xx still allowed a wipe in minutes, hence metering on
-trust. Client-log entries: 200/min global, dropped with one warn per window.
+trust. Client-log entries: 200 `debug`/`info` and 300 `warn`/`error` a minute, dropped with one warn per window.
 Rotation 10 MiB × 3 generations (≤ 30 MiB); a failed rename truncates the
 live file rather than wedging the logger silently forever (the first
 version did exactly that: rotate threw, `bytes` never reset, every later
@@ -93,7 +103,7 @@ line dropped).
 - **Per-frame / per-entry debug lines** (one line per keystroke, one prune
   line per kept history entry, one line per presence ping, the client-log
   POST itself at info) — volume math: ~10 MB/day idle per window, retention
-  ~3 days; all folded into once-per-second or once-per-call summaries.
+  ~3 days; all folded into periodic or once-per-call summaries.
 - **A UI banner "backend outdated, restart"** — would have prevented the
   incident outright, but is a new UI surface; left as an open decision for
   the user rather than settled silently.

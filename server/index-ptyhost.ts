@@ -27,7 +27,7 @@ import type { PreviousExit } from './previous-exit.ts';
 
 /**
  * The broker for this data dir. An invalid `AI_SM_PTY_HOST` refuses the start
- * with its reason in server.log (stderr is /dev/null for a detached backend),
+ * with its reason in server.log (a detached backend's stderr is read only at the next start),
  * the same shape as the other boot refusals in server/index.ts.
  */
 export function createPtyHostBroker(opts: {

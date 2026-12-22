@@ -12,6 +12,8 @@
  * `files-naming.ts`, `files-render.ts`.
  */
 import * as st from '../state.ts';
+import { formatError, log } from '../log.ts';
+import { logCaught } from '../log-caught.ts';
 import { openFileGuarded } from './unsaved.ts';
 import { openCopyFilesPicker } from './filedrop.ts';
 import { keyIsDir, keyPath, rowKey, without } from './files-select-model.ts';
@@ -112,7 +114,8 @@ export function createMenu(ctx: FilesCtx): MenuPart {
         try {
           const res = await ctx.fs.winPath(item.path);
           mapped.push(res.windowsPath);
-        } catch {
+        } catch (err) {
+          logCaught('files: copy to the clipboard', err);
           // Counted by its absence; the sentence never says which one.
         }
       }
@@ -120,11 +123,12 @@ export function createMenu(ctx: FilesCtx): MenuPart {
       if (mapped.length > 0) {
         try {
           ok = await copyPathsToClipboard(mapped);
-        } catch {
-          ok = false;
+        } catch (err) {
+          log.warn(`files: the window host refused the clipboard message: ${formatError(err)}`);
         }
       }
       if (!ok) {
+        log.warn(`files: nothing was copied to the clipboard (${mapped.length} of ${items.length} had a Windows path)`);
         flash(COPY_TO_CLIPBOARD_FAILED);
         return;
       }
@@ -287,7 +291,8 @@ export function createMenu(ctx: FilesCtx): MenuPart {
       .then((res) => {
         finishDelete(items, res.results);
       })
-      .catch(() => {
+      .catch((err: unknown) => {
+        logCaught('files: delete', err);
         // The REQUEST was refused (the cap, the body limit, the token gate) or
         // never arrived: nothing was deleted, and an empty result list is how
         // `failedKeys` reads exactly that.

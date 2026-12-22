@@ -14,6 +14,7 @@ import type { CreateSessionRequest } from '../../../shared/protocol.ts';
 import * as api from '../api.ts';
 import * as st from '../state.ts';
 import { log } from '../log.ts';
+import { logCaught } from '../log-caught.ts';
 import { el, button, armButton } from './util.ts';
 import { scheduleHistoryRefresh } from './history.ts';
 import { flash } from './statusline.ts';
@@ -47,6 +48,7 @@ export async function killSession(id: string): Promise<void> {
       return;
     }
     log.warn(`kill failed: session=${id} ${err instanceof Error ? err.message : String(err)}`);
+    logCaught('kill', err);
     flash(`Could not end it: ${err instanceof Error ? err.message : String(err)}`);
   }
 }
@@ -228,7 +230,8 @@ async function relaunch(s: Slot, pay: SessionPayload): Promise<void> {
   try {
     history = await api.getHistory();
     st.setHistory(history); // Publish it, so the drawer agrees with this click.
-  } catch {
+  } catch (err) {
+    logCaught('relaunch: session history', err);
     // Unreachable/absent history routes: fall back to the cached list.
   }
   const entry = history.find((h) => h.sessionId === oldId);
@@ -257,6 +260,7 @@ async function relaunch(s: Slot, pay: SessionPayload): Promise<void> {
     }
   } catch (err) {
     log.warn(`relaunch failed: old=${oldId} ${err instanceof Error ? err.message : String(err)}`);
+    logCaught('relaunch', err);
     flash(`Could not start it again: ${err instanceof Error ? err.message : String(err)}`);
     return;
   }
@@ -267,6 +271,7 @@ async function relaunch(s: Slot, pay: SessionPayload): Promise<void> {
     await api.deleteSession(oldId);
     st.removeSessionEverywhere(oldId);
   } catch (err) {
+    logCaught('relaunch: old session', err);
     if (err instanceof api.ApiError && err.status === 404) st.removeSessionEverywhere(oldId);
   }
 }

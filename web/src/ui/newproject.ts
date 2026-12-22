@@ -46,6 +46,7 @@
 import type { CreateProjectRequest } from '../../../shared/protocol.ts';
 import * as api from '../api.ts';
 import * as st from '../state.ts';
+import { logCaught } from '../log-caught.ts';
 import { el, button, restoreFocus, trapTab } from './util.ts';
 import { ensureHome, homeDir, homeHasFolder } from './home-store.ts';
 import { openFolderPicker } from './picker.ts';
@@ -530,6 +531,7 @@ export function initNewProjectDialog(modalHost: HTMLElement): void {
       st.setProjects([...st.state.projects, p]);
       close();
     } catch (e) {
+      logCaught('new project', e);
       showErr(e instanceof Error ? e.message : String(e));
     } finally {
       submittingBlank = false;
@@ -556,6 +558,7 @@ export function initNewProjectDialog(modalHost: HTMLElement): void {
       setCloning(false);
       close();
     } catch (e) {
+      logCaught('new project: clone', e);
       setCloning(false);
       showErr(e instanceof Error ? e.message : String(e));
     }

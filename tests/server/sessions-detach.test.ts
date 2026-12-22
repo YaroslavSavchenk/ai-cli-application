@@ -99,3 +99,22 @@ test('after detachAll no new spawn is even asked for', async () => {
   await assert.rejects(sessions.create(LAUNCH), /shutting down/);
   assert.deepEqual(host.spawned, []);
 });
+
+test('the traffic counted since the last minute is written when the sessions leave: at a restart and at a shutdown', async () => {
+  for (const leave of ['detachAll', 'destroyAll'] as const) {
+    const host = fakePtyHost();
+    const lines: string[] = [];
+    const { sessions } = await fakeHostManager(host, dirs, (level, msg) => void lines.push(`${level} ${msg}`));
+    const { id } = await sessions.create(LAUNCH);
+    host.output(id, 'hello\r\n', 0);
+    sessions.write(id, 'ls\r');
+    const counts = (): string[] => lines.filter((l) => / (?:output|input) \d+ bytes in /.test(l)).map((l) => l.replace(/ over \d+ms$/, ''));
+    assert.deepEqual(counts(), [], 'not before the minute is over');
+    sessions[leave]();
+    assert.deepEqual(
+      counts(),
+      [`debug [session] ${id} output 7 bytes in 1 chunk(s)`, `debug [session] ${id} input 3 bytes in 1 frame(s)`],
+      leave,
+    );
+  }
+});

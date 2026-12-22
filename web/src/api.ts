@@ -52,6 +52,8 @@ import type {
 } from '../../shared/protocol.ts';
 import { UPLOAD_CONTENT_TYPE } from '../../shared/protocol.ts';
 import { formatError, log } from './log.ts';
+import { markLogged } from './log-caught.ts';
+import { pollAnswered, pollFailed } from './log-streak.ts';
 import { isMascotShape } from './ui/prefs-model.ts';
 
 declare global {
@@ -141,7 +143,7 @@ export function onAuthError(fn: () => void): void {
  * one-a-minute poll summary (server/poll-log.ts) — a line here would also
  * cost a `POST /api/client-log` that carries nothing else. The same GETs at
  * boot and in Settings are quiet too; a failure of any of them still writes
- * its warn/error line below. The media ticket (Nocturne D7) is a poll too:
+ * its warn/error line below (a poll's: once per streak, `POLLED`). The media ticket (Nocturne D7) is a poll too:
  * every visible picture, video or PDF tab asks for one every 5 s.
  */
 const QUIET_ON_SUCCESS = new Set([
@@ -150,6 +152,20 @@ const QUIET_ON_SUCCESS = new Set([
   'GET /api/sessions',
   'GET /api/runtime',
   'GET /api/prefs',
+]);
+
+/**
+ * Requests a timer repeats: the session list and the update notice, the sign-in
+ * status, the Changes list, and the open file or picture that follows the disk.
+ * The same failure of one of these is written once per streak (log-streak.ts).
+ */
+const POLLED = new Set([
+  'GET /api/sessions',
+  'GET /api/runtime',
+  'GET /api/github/status',
+  'GET /api/git/changes ?…',
+  'GET /api/fs/read ?…',
+  'POST /api/fs/media-ticket',
 ]);
 
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
@@ -162,6 +178,11 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   const route = cut === -1 ? path : `${path.slice(0, cut)} ?…`;
   const started = performance.now();
   const took = (): number => Math.round(performance.now() - started);
+  const polled = POLLED.has(`${method} ${route}`);
+  // In memory only, never in a line: it holds the path or the body.
+  const pollKey = polled ? `${method} ${path} ${typeof init.body === 'string' ? init.body : ''}` : '';
+  /** Is this failure worth its own line, or one more of a streak? */
+  const news = (what: string): boolean => !polled || pollFailed(pollKey, `${method} ${route}`, what);
   const headers: Record<string, string> = { 'x-auth-token': authToken() };
   // A RAW body (B10's upload: a File or a Blob) is not JSON and must not be
   // announced as any: the upload route answers 415 to anything but
@@ -174,14 +195,25 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   try {
     res = await fetch(path, { ...init, headers });
   } catch (err) {
-    log.warn(`api ${method} ${route} → network error ${took()}ms: ${formatError(err)}`);
+    // Without the stack: it differs per caller of the same poll.
+    if (news(`network error: ${err instanceof Error ? `${err.name}: ${err.message}` : 'unknown'}`)) {
+      log.warn(`api ${method} ${route} → network error ${took()}ms: ${formatError(err)}`);
+    }
+    markLogged(err);
     throw err;
   }
   let body: unknown = null;
+  let unreadable = false;
   try {
     body = await res.json();
-  } catch {
-    // Non-JSON body (shouldn't happen; treat as empty).
+  } catch (err) {
+    // No body (a 204), or one that is not JSON or was cut off: treated as empty.
+    // The kind of error only: a JSON error's message quotes the body.
+    if (res.ok && res.status !== 204) {
+      unreadable = true;
+      const what = `${res.status} with an unreadable answer: ${err instanceof Error ? err.name : 'unknown'}`;
+      if (news(what)) log.warn(`api ${method} ${route} → ${what}`);
+    }
   }
   const errorText =
     body !== null &&
@@ -193,10 +225,15 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   if (!res.ok) {
     const msg = errorText ?? `HTTP ${res.status}`;
     const line = `api ${method} ${route} → ${res.status} ${took()}ms: ${msg}`;
-    if (res.status >= 500) log.error(line);
-    else log.warn(line);
-    throw new ApiError(res.status, msg);
+    if (news(`${res.status}: ${msg}`)) {
+      if (res.status >= 500) log.error(line);
+      else log.warn(line);
+    }
+    const refused = new ApiError(res.status, msg);
+    markLogged(refused);
+    throw refused;
   }
+  if (polled && !unreadable) pollAnswered(pollKey);
   // QUIET, on success only (B10, user decision 2026-09-20): a 2000-file drop
   // is 2000 identical `201` lines, and the server's own access log demotes the
   // very same route for the very same reason. The per-drop summary (`logDrop`)

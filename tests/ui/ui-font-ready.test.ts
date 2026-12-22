@@ -334,7 +334,7 @@ test('the font wait is a boot-panel row of its own, and can never reject into bo
   // `return` on a hydrate fatal leaves no promise without a handler.
   assert.match(
     main,
-    /const fontReady = loadTerminalFont\(\)\.catch\(\(\): FontWaitResult => 'failed'\)/,
+    /const fontReady = loadTerminalFont\(\)\.catch\(\(err: unknown\): FontWaitResult => \{\s+logCaught\('terminal font', err\);\s+return 'failed';\s+\}\);/,
     'loadTerminalFont() must be caught where it is created, not around the await',
   );
   // And the wait must happen while the overlay is still up: the panel only

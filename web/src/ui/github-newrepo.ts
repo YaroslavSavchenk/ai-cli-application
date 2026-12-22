@@ -13,6 +13,7 @@
 import type { GithubRepo } from '../../../shared/protocol.ts';
 import * as api from '../api.ts';
 import * as st from '../state.ts';
+import { logCaught } from '../log-caught.ts';
 import { el, button } from './util.ts';
 import { ownerDest } from './github-model.ts';
 import { cloneErr, loadRepos } from './github-state.ts';
@@ -193,6 +194,7 @@ export function createNewRepoForm(searchInput: HTMLInputElement): NewRepoForm {
       setCreating(false);
       closeNewForm();
     } catch (e) {
+      logCaught('github: clone of the new repository', e);
       // The repo WAS created on GitHub; only the local clone failed — say so.
       setCreating(false);
       newErr.textContent = `repo created on GitHub, but the clone failed: ${cloneErr(e)}`;

@@ -449,6 +449,7 @@ export class PtyHostBroker implements PtyHost {
         const file = await startPtyHost({
           dataDir: this.#opts.dataDir,
           build: this.#opts.build,
+          log: this.#log,
           ...(this.#opts.serverDir === undefined ? {} : { serverDir: this.#opts.serverDir }),
         });
         // D9 P4 (security review S1): a restart's detach (or a shutdown) ran

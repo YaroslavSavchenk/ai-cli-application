@@ -33,6 +33,7 @@
  *   window.aiSmMascot.destroy()
  */
 import './mascot.css';
+import { initLogging } from '../log.ts';
 import { onAppActive } from '../ui/host-bridge.ts';
 import { HostReporter, MascotFeed, type HttpFailure } from './feed.ts';
 import { MascotModel, REACTIONS } from './model.ts';
@@ -239,6 +240,9 @@ function demoStrip(root: HTMLElement, model: MascotModel, presence: MascotPresen
     label.textContent = `Inputs waiting: ${count}`;
   };
 }
+
+// Before anything of the page runs: what it throws reaches server.log.
+initLogging();
 
 const root = document.getElementById('mascot');
 if (root instanceof HTMLElement) window.aiSmMascot = mount(root);

@@ -205,6 +205,7 @@ async function renameOne(
   name: string,
   projects: readonly string[],
   anchors: readonly string[],
+  log: Logger,
 ): Promise<void> {
   // 1. Absolute and NUL-free BEFORE resolve(): resolve('x') anchors to the
   //    server's own cwd, which would turn a rejected relative path into a real
@@ -348,8 +349,11 @@ async function renameOne(
     // undoing it would lose the file. Keep it — the rename's outcome holds.
     if (code === 'ENOENT') return;
     // Undo the new name so the user is left with exactly what they had.
-    // Best-effort: if even this fails, two names for one file is still no loss.
-    await unlink(dst).catch(() => undefined);
+    // Best-effort: if even this fails, two names for one file is still no loss
+    // — but the user sees both, so the log says why.
+    await unlink(dst).catch((cause: unknown) => {
+      log('warn', `fs rename: the file kept both names, undoing failed (${(cause as NodeJS.ErrnoException).code ?? errorClass(cause)})`);
+    });
     throw renameErrorFor(code);
   }
 }
@@ -416,7 +420,7 @@ export async function handleRename(
   const projects = deps.projects();
   const anchors = anchorsFor(projects);
   try {
-    await renameOne(raw, name, projects, anchors);
+    await renameOne(raw, name, projects, anchors, log);
   } catch (err) {
     // 503 is a refusal with its own sentence (the protected set timed out),
     // not a failure worth an error line.

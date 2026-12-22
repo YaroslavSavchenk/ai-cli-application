@@ -42,6 +42,7 @@ import {
 } from './webbuild.ts';
 import type { ReleaseChecker } from './update-release.ts';
 import { runtimeInfoReader } from './runtime-file.ts';
+import { openStandbyStderr, type ChildStderr } from './backend-stderr.ts';
 
 /** What the restart wiring reads from the boot in server/index.ts. */
 interface RestartWiring {
@@ -106,6 +107,9 @@ export function createRestartController(wiring: RestartWiring): RestartControlle
    * so exactly one value is ever in flight.
    */
   let installedTarget: InstalledTarget | undefined;
+  /** Q20: the replacement's own stderr file — backend-stderr.log is still this process's. */
+  const openStderr = (): ChildStderr =>
+    openStandbyStderr(paths.dataDir, scoped(log, 'restart'));
 
   return new RestartController({
     log,
@@ -228,6 +232,7 @@ export function createRestartController(wiring: RestartWiring): RestartControlle
     startStandby: installed
       ? createStandbyStarter({
           log,
+          openStderr,
           // The bundle's OWN node binary and entry module — never this process's
           // execPath, which belongs to the version being replaced.
           resolveTarget: () => {
@@ -241,6 +246,7 @@ export function createRestartController(wiring: RestartWiring): RestartControlle
           entry: join(serverDir, 'index.ts'),
           cwd: repoRoot,
           log,
+          openStderr,
         }),
     readRuntime: runtimeInfoReader(paths.runtimeFile, log),
     probeHealth: async (probePort) => {

@@ -43,6 +43,8 @@ import { el, button } from './util.ts';
 import { LOADING_TEXT, messageOf } from './fs-model.ts';
 import { sentenceTone, statusOf } from './editor-model.ts';
 import { fileName } from './slots-model.ts';
+import { log } from '../log.ts';
+import { logCaught } from '../log-caught.ts';
 import { editorMediaTicket, registerBody, unregisterBody, type FileFollower } from './editor-store.ts';
 import {
   CHANGED_ON_DISK_TEXT,
@@ -147,6 +149,7 @@ export function mediaPaneBody(path: string, plan: MediaPlan, onEditAsText: () =>
       })
       .catch((err: unknown) => {
         outstanding -= 1;
+        logCaught('media pane', err);
         if (!disposed) fail(err);
       });
   }
@@ -193,7 +196,9 @@ export function mediaPaneBody(path: string, plan: MediaPlan, onEditAsText: () =>
         drawBar();
       },
       (img) => {
-        if (img === media) showSentence(IMAGE_UNREADABLE_TEXT, 'bad');
+        if (img !== media) return;
+        log.warn(`media pane: a picture did not decode (${bytes} bytes)`);
+        showSentence(IMAGE_UNREADABLE_TEXT, 'bad');
       },
     );
   }
@@ -224,7 +229,10 @@ export function mediaPaneBody(path: string, plan: MediaPlan, onEditAsText: () =>
       height = v.videoHeight;
       if (resume !== null) {
         v.currentTime = resume.at;
-        if (resume.play) v.play().catch(() => {});
+        if (resume.play) {
+          // Refused without a fresh gesture: the video waits, paused, at the same spot.
+          v.play().catch(() => {});
+        }
         resume = null;
       }
       drawBar();
@@ -235,6 +243,7 @@ export function mediaPaneBody(path: string, plan: MediaPlan, onEditAsText: () =>
         // Decoded nothing even on a fresh ticket: the format is the reason.
         // The SENTENCE takes the stage; the bar and the follow stay, so a
         // re-encoded file on disk still offers Reload.
+        log.warn(`media pane: a video did not play (${bytes} bytes, code ${v.error?.code ?? '-'})`);
         const line = el('p', 'pane-fempty is-bad', VIDEO_UNPLAYABLE_TEXT);
         stage.replaceChildren(line);
         return;

@@ -40,7 +40,7 @@ export interface Session {
    * I/O accounting for the log ONLY — byte COUNTS, never bytes. A PTY can
    * produce thousands of chunks a second and its content may hold anything the
    * user typed or the agent printed, so traffic is summarized at most once per
-   * OUTPUT_LOG_INTERVAL_MS per session and flushed at exit. Input is counted
+   * OUTPUT_LOG_INTERVAL_MS per session and flushed at its end. Input is counted
    * the same way and for the same reason: xterm.js sends one frame per
    * KEYSTROKE, so a line per frame is a line per key.
    */
@@ -74,12 +74,17 @@ export interface Session {
   slowCloseLines: (() => boolean) | undefined;
 }
 
-/** Minimum gap between per-session output summary lines (debug). */
-const OUTPUT_LOG_INTERVAL_MS = 1000;
+/**
+ * Minimum gap between per-session traffic summary lines (debug). A minute since
+ * Quality Q20 (user's call, 2026-12-22): once a second these counts were 81 %
+ * of the user's server.log, which rotated what mattered away.
+ */
+const OUTPUT_LOG_INTERVAL_MS = 60_000;
 
 /**
  * Summarize a session's traffic at most once per OUTPUT_LOG_INTERVAL_MS (and
- * unconditionally at exit, `force`): one output line and one input line.
+ * unconditionally, `force`, when it exits or leaves this backend): one output
+ * line and one input line.
  * COUNTS ONLY — both directions can hold anything the user typed or the agent
  * printed, so no byte of either is ever written to server.log.
  */

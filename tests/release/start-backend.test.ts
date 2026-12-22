@@ -24,6 +24,12 @@
  * few externals the script uses), so nothing about the developer's own machine
  * — a real node, an nvm install, the ambient HOME — can leak into a result.
  *
+ * The third answer it gives is where the backend's stderr goes (Q20): a server
+ * that dies before its own logger exists says why nowhere else, so it is kept
+ * in `<data dir>/backend-stderr.log`. If that breaks silently, a backend that
+ * will not start leaves nothing to read. That the server reads and removes the
+ * `.prev` file is NOT claimed here (tests/server).
+ *
  * Nothing here starts a real server: the stub exits immediately, and every data
  * dir is inside the temp tree.
  */
@@ -31,16 +37,19 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import {
+  chmod,
   copyFile,
+  lstat,
   mkdir,
   readFile,
+  readdir,
   realpath,
   rm,
   symlink,
   writeFile,
 } from 'node:fs/promises';
 import { join } from 'node:path';
-import { projectRoot, waitUntil, sleep, makeTempDir, onPath } from '../helpers/helpers.ts';
+import { projectRoot, waitUntil, sleep, makeTempDir, onPath, withDeadline, SKIP_IF_ROOT } from '../helpers/helpers.ts';
 
 const SCRIPT = join(projectRoot, 'launcher', 'start-backend.sh');
 /** Absolute: one test replaces PATH entirely, so a bare `bash` would not resolve. */
@@ -476,6 +485,133 @@ test('start-backend: an unreachable app directory exits 10', { skip }, async () 
     assert.equal(result.code, 10, `${result.stdout}${result.stderr}`);
     assert.equal(await app.marker('path'), null, 'nothing may be started');
   } finally {
+    await rm(app.root, { recursive: true, force: true });
+  }
+});
+
+// --- 4. the backend's stderr (Q20) -------------------------------------------
+
+/** What `open_stderr_file` calls; without them on PATH it gives up, as the tests above run. */
+const FILE_EXTERNALS = ['mkdir', 'mv', 'rm'] as const;
+const stderrSkip: string | false =
+  skip !== false ? skip : FILE_EXTERNALS.some((e) => onPath(e) === null) ? 'mkdir, mv or rm not on PATH' : false;
+
+/** An app whose bundled node says `text` on stderr, then records its launch. */
+async function makeTalkingApp(text: string): Promise<App> {
+  const app = await makeApp({ bundledNode: { major: 24 } });
+  for (const name of FILE_EXTERNALS) await symlink(onPath(name) as string, join(app.binDir, name));
+  await writeFile(
+    join(app.versionDir, 'node', 'bin', 'node'),
+    nodeStub(24, join(app.root, 'marker-bundled')).replace('#!/bin/sh\n', `#!/bin/sh\nprintf '%s' '${text}' >&2\numask > '${app.root}/umask'\n`),
+    { mode: 0o755 },
+  );
+  return app;
+}
+
+/** One start on `dataDir`, waited for until the stub has finished. */
+async function startOnce(app: App, dataDir: string): Promise<void> {
+  await rm(join(app.root, 'marker-bundled'), { force: true });
+  const r = await runScript(app, join(app.versionDir, 'launcher', 'start-backend.sh'), dataDir);
+  assert.equal(r.code, 0, `${r.stdout}${r.stderr}`);
+  assert.equal(r.stderr, '', 'the script itself says nothing');
+  await markerOf(app, 'bundled');
+}
+
+const STDERR = 'backend-stderr.log';
+const STDERR_PREV = 'backend-stderr.prev.log';
+
+test('start-backend: the stderr of the backend goes to a 0600 file, in a data dir that did not exist', { skip: stderrSkip }, async () => {
+  const app = await makeTalkingApp('died early');
+  try {
+    const dataDir = join(app.root, 'new', 'data');
+    await startOnce(app, dataDir);
+    assert.equal(await readFile(join(dataDir, STDERR), 'utf8'), 'died early');
+    assert.equal((await lstat(join(dataDir, STDERR))).mode & 0o777, 0o600, 'the file is private');
+    assert.equal((await lstat(dataDir)).mode & 0o777, 0o700, 'so is the data dir it made');
+    assert.deepEqual(await readdir(dataDir), [STDERR], 'a first start leaves no .prev');
+    const own = process.umask().toString(8).padStart(4, '0');
+    assert.equal((await readFile(join(app.root, 'umask'), 'utf8')).trim(), own, 'the server keeps the umask it always had');
+  } finally {
+    await rm(app.root, { recursive: true, force: true });
+  }
+});
+
+test('start-backend: what the last run left on stderr becomes .prev, over an older one; an empty file does not', { skip: stderrSkip }, async () => {
+  const app = await makeTalkingApp('this run');
+  try {
+    const dataDir = join(app.root, 'data');
+    await mkdir(dataDir);
+    await writeFile(join(dataDir, STDERR), 'last run');
+    await writeFile(join(dataDir, STDERR_PREV), 'an older run');
+    await startOnce(app, dataDir);
+    assert.equal(await readFile(join(dataDir, STDERR_PREV), 'utf8'), 'last run');
+    assert.equal(await readFile(join(dataDir, STDERR), 'utf8'), 'this run', 'a fresh file, not appended to');
+
+    await writeFile(join(dataDir, STDERR), '');
+    await startOnce(app, dataDir);
+    assert.equal(await readFile(join(dataDir, STDERR_PREV), 'utf8'), 'last run', 'a clean run replaces nothing');
+  } finally {
+    await rm(app.root, { recursive: true, force: true });
+  }
+});
+
+test('start-backend: neither name is written through a symlink', { skip: stderrSkip }, async () => {
+  const app = await makeTalkingApp('text');
+  try {
+    const dataDir = join(app.root, 'data');
+    const victim = join(app.root, 'victim');
+    await mkdir(dataDir);
+    await writeFile(victim, 'untouched');
+    await symlink(victim, join(dataDir, STDERR));
+    await symlink(victim, join(dataDir, STDERR_PREV));
+    // The first start replaces the link at STDERR, the second renames over the one at .prev.
+    for (const start of ['first', 'second']) {
+      await startOnce(app, dataDir);
+      assert.equal(await readFile(victim, 'utf8'), 'untouched', `${start} start`);
+      assert.ok((await lstat(join(dataDir, STDERR))).isFile(), `${start} start: a real file now`);
+    }
+    assert.ok((await lstat(join(dataDir, STDERR_PREV))).isFile());
+  } finally {
+    await rm(app.root, { recursive: true, force: true });
+  }
+});
+
+test('start-backend: a stderr file that cannot be made does not stop the backend', { skip: stderrSkip }, async () => {
+  const app = await makeTalkingApp('text');
+  try {
+    const dataDir = join(app.root, 'data');
+    await mkdir(join(dataDir, STDERR), { recursive: true });
+    await startOnce(app, dataDir);
+    assert.ok((await lstat(join(dataDir, STDERR))).isDirectory(), 'what was in the way is still there');
+  } finally {
+    await rm(app.root, { recursive: true, force: true });
+  }
+});
+
+/** The FIFO test needs one more external, and a folder root cannot write to does not exist. */
+const fifoSkip: string | false =
+  stderrSkip !== false ? stderrSkip : onPath('mkfifo') === null ? 'mkfifo not on PATH' : SKIP_IF_ROOT;
+
+test('start-backend: a FIFO at the stderr name that cannot be removed does not hang the start', { skip: fifoSkip }, async () => {
+  // Opening a FIFO nobody reads blocks for good, and in a read-only folder
+  // `rm -f` leaves it there: every launch would hang on it.
+  const app = await makeTalkingApp('text');
+  const dataDir = join(app.root, 'data');
+  const fifo = join(dataDir, STDERR);
+  let hung = true;
+  try {
+    await mkdir(dataDir);
+    await new Promise<void>((resolve, reject) => {
+      spawn(onPath('mkfifo') as string, [fifo]).on('error', reject).on('close', (c) => (c === 0 ? resolve() : reject(new Error(`mkfifo ${c}`))));
+    });
+    await chmod(dataDir, 0o500);
+    await withDeadline(startOnce(app, dataDir), 5_000, 'the start on a FIFO');
+    hung = false;
+    assert.ok((await lstat(fifo)).isFIFO(), 'the FIFO was in the way the whole time');
+  } finally {
+    // A start that did hang is let go: this open is the reader it waits for.
+    if (hung) await withDeadline(readFile(fifo), 2_000, 'the hung start').catch(() => undefined);
+    await chmod(dataDir, 0o700);
     await rm(app.root, { recursive: true, force: true });
   }
 });

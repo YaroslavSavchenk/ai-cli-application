@@ -12,6 +12,7 @@
  */
 import type { GithubRepo, GithubStatus } from '../../../shared/protocol.ts';
 import * as api from '../api.ts';
+import { logCaught } from '../log-caught.ts';
 import {
   cloneErrText,
   pollIntervalMs,
@@ -118,7 +119,8 @@ export async function poll(): Promise<void> {
   inFlight = true;
   try {
     applyStatus(await api.githubStatus());
-  } catch {
+  } catch (err) {
+    logCaught('github: status', err);
     // Soft: keep last-known status (chip/panel stand); the health probe lives
     // in the main session poll, not here.
   } finally {
@@ -139,6 +141,7 @@ export async function loadRepos(q: string): Promise<void> {
     reposVersion++;
     emit();
   } catch (e) {
+    logCaught('github: repositories', e);
     if (mine !== repoToken) return;
     repoErr = e instanceof Error ? e.message : String(e);
     repoState = 'error';
@@ -173,7 +176,8 @@ export async function refreshRepos(q: string): Promise<void> {
     repos = res.repos;
     reposVersion++;
     emit();
-  } catch {
+  } catch (err) {
+    logCaught('github: repositories', err);
     // Soft — see above.
   }
 }

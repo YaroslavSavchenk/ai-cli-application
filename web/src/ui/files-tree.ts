@@ -10,6 +10,7 @@
  * `files-tree.ts`, `files-git.ts`, `files-keys.ts`, `files-menu.ts`,
  * `files-naming.ts`, `files-render.ts`.
  */
+import { logCaught } from '../log-caught.ts';
 import { el, button } from './util.ts';
 import { armDrag } from './dnd.ts';
 import { openFileGuarded } from './unsaved.ts';
@@ -102,6 +103,7 @@ export function createTree(ctx: FilesCtx): TreePart {
         listings.set(path, { k: 'ready', entries: res.entries, truncated: res.truncated });
       })
       .catch((err: unknown) => {
+        logCaught('files: folder listing', err);
         if (gen !== generation) return;
         listings.set(path, { k: 'error', message: messageOf(err) });
       })
@@ -204,6 +206,7 @@ export function createTree(ctx: FilesCtx): TreePart {
         listings.set(res.path, { k: 'ready', entries: res.entries, truncated: res.truncated });
       })
       .catch((err: unknown) => {
+        logCaught('files: home folder', err);
         homeError = messageOf(err);
       })
       .finally(() => {

@@ -89,8 +89,15 @@ export const CLIENT_LOG_MAX_BYTES = 64 * 1024;
 export const CLIENT_LOG_MAX_ENTRIES = 50;
 /** Per-entry message cap, in characters. Longer messages are TRUNCATED, not rejected. */
 export const CLIENT_LOG_MAX_MESSAGE = 2048;
-/** Entries per minute across ALL clients; past this they are dropped (one warn/min). */
+/** `debug` and `info` entries per minute across ALL clients; past this they are dropped (one warn/min). */
 export const CLIENT_LOG_MAX_PER_MINUTE = 200;
+/**
+ * `warn` and `error` entries per minute across ALL clients (Quality Q20), a
+ * budget of their own: after an outage the page delivers what it kept at once,
+ * and a level-blind budget dropped the error for the debug lines before it.
+ * 300 is that whole delivery (100 kept + a buffer of 200, web/src/log-core.ts).
+ */
+export const CLIENT_LOG_MAX_PROBLEMS_PER_MINUTE = 300;
 // Window length: the shared LOG_WINDOW_MS default of createWindowLimiter.
 
 /** POST /api/restart's body cap: `{"endSessions":true}` is 19 bytes. */
@@ -314,9 +321,10 @@ export async function appRoutes(
   //
   // SECURITY / ABUSE, all enforced below: token auth + Host/Origin parity
   // (inherited from the gate in server/api.ts — any web page can reach this port), a
-  // 64 KiB read cap, 50 entries per request, a 2048-character message cap, a
-  // 200-entries-per-minute global budget, and control-character stripping so a
-  // newline in a message can never forge a second, fake log line.
+  // 64 KiB read cap, 50 entries per request, a 2048-character message cap, two
+  // global per-minute budgets (warn/error have their own), and
+  // control-character stripping so a newline in a message can never forge a
+  // second, fake log line.
   if (pathname === '/api/client-log') {
     if (method !== 'POST') {
       sendError(res, 405, 'method not allowed');

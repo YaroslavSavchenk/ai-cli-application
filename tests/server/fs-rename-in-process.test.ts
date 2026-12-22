@@ -239,6 +239,20 @@ test('in-process: an unlink that fails undoes the new name — the user keeps ex
   assert.equal((await lstat(src)).nlink, 1, 'no second hard link left');
 });
 
+test('in-process: when undoing the new name fails too, the file has both names and one warning says so, without a path', async () => {
+  const d = await ipDir();
+  const src = join(d, 'both.txt');
+  await writeFile(src, 'B\n');
+  const res = await withFs({ unlink: () => Promise.reject(errno('EACCES')) }, () => inProc(src, 'both2.txt'));
+  assert.equal(res.status, 403);
+  assert.equal(await readFile(src, 'utf8'), 'B\n');
+  assert.equal(await readFile(join(d, 'both2.txt'), 'utf8'), 'B\n');
+  assert.deepEqual(
+    res.logs.filter(([level]) => level === 'warn'),
+    [['warn', 'fs rename: the file kept both names, undoing failed (EACCES)']],
+  );
+});
+
 test('in-process: the old name vanishing between link and unlink KEEPS the new name (never lose the file)', async () => {
   const d = await ipDir();
   const src = join(d, 'vanish.txt');

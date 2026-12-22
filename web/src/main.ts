@@ -43,7 +43,8 @@ import { applyRuntime } from './ui/update.ts';
 import { loadTerminalFont, watchTerminalFont } from './ui/terminal.ts';
 import type { FontWaitResult } from './ui/font-ready.ts';
 import { startPresence } from './ws.ts';
-import { initLogging, log } from './log.ts';
+import { formatError, initLogging, log } from './log.ts';
+import { logCaught } from './log-caught.ts';
 import { el, button } from './ui/util.ts';
 
 /** Boot faster than this and the boot panel never mounts — no chrome flash. */
@@ -218,7 +219,10 @@ async function boot(root: HTMLDivElement): Promise<void> {
   // and the await below sits after every other row has settled — boot would
   // end on a bare unhandledrejection with the overlay already gone (dark
   // window, no message). 'failed' is a settled outcome the app survives.
-  const fontReady = loadTerminalFont().catch((): FontWaitResult => 'failed');
+  const fontReady = loadTerminalFont().catch((err: unknown): FontWaitResult => {
+    logCaught('terminal font', err);
+    return 'failed';
+  });
   // It is an honest row, because the wait is real time the user waits: settled
   // from the SAME promise, so the overlay is still up while it runs instead of
   // holding buildShell behind an empty page. A 'timeout'/'failed' face is not
@@ -231,6 +235,7 @@ async function boot(root: HTMLDivElement): Promise<void> {
   void fontReady.then((result) => {
     if (result === 'timeout' || result === 'failed' || result === 'unparseable') {
       stepFont.fail('It did not arrive. Terminals start with a substitute font.');
+      log.warn(`boot: terminals start with a substitute font (${result})`);
     } else {
       stepFont.ok();
     }
@@ -264,7 +269,7 @@ async function boot(root: HTMLDivElement): Promise<void> {
     wsFirst = false;
     const m = err instanceof Error ? err.message : String(err);
     stepWs.fail(m);
-    log.error(`boot: presence socket could not be opened: ${m}`);
+    log.error(`boot: presence socket could not be opened: ${formatError(err)}`);
   }
 
   // Token check doubles as the uptime fetch — GET /api/runtime is authed, so
@@ -305,6 +310,7 @@ async function boot(root: HTMLDivElement): Promise<void> {
       const m = err instanceof Error ? err.message : String(err);
       stepToken.fail(m);
       log.warn(`boot ui=${BUILD_ID} runtime check failed: ${m}`);
+      logCaught('boot: runtime check', err);
     });
 
   // Server state first: loadUi() prunes view assignments against it. Prefs
@@ -368,8 +374,7 @@ async function boot(root: HTMLDivElement): Promise<void> {
     // Everything above has settled its row, but the ws row may still be
     // pending — a throw here would otherwise leave the overlay spinning on a
     // step that is fine, over an app that never mounted. Pin it instead.
-    const m = err instanceof Error ? err.message : String(err);
-    log.error(`boot failed: shell ${m}`);
+    log.error(`boot failed: shell ${formatError(err)}`);
     panel.fatal('The app could not start. Reload to try again.');
     return;
   }
@@ -389,6 +394,6 @@ async function boot(root: HTMLDivElement): Promise<void> {
   try {
     initHistory();
   } catch (err) {
-    log.warn(`boot: history init failed: ${err instanceof Error ? err.message : String(err)}`);
+    log.warn(`boot: history init failed: ${formatError(err)}`);
   }
 }

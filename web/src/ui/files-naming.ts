@@ -11,6 +11,7 @@
  * `files-naming.ts`, `files-render.ts`.
  */
 import * as st from '../state.ts';
+import { logCaught } from '../log-caught.ts';
 import { filePathOf, tabKind } from './editor-model.ts';
 import { el } from './util.ts';
 import { openFileGuarded } from './unsaved.ts';
@@ -291,6 +292,7 @@ export function createNaming(ctx: FilesCtx): NamingPart {
         ctx.bump();
       })
       .catch((err: unknown) => {
+        logCaught('files: create', err);
         if (token !== createToken || gen !== ctx.generation) return;
         createBusy = false;
         creating = { dir, kind, error: createMessage(err) };
@@ -674,6 +676,7 @@ export function createNaming(ctx: FilesCtx): NamingPart {
         ctx.bump();
       })
       .catch((err: unknown) => {
+        logCaught('files: rename', err);
         if (token !== renameToken || gen !== ctx.generation) return;
         renameBusy = false;
         failRename(renameMessage(err));

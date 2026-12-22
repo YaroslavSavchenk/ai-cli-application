@@ -12,6 +12,7 @@
  */
 import type { KeyStatus, ToolAvailability } from '../../../shared/protocol.ts';
 import * as api from '../api.ts';
+import { logCaught } from '../log-caught.ts';
 import { getHiddenTools } from './prefs-model.ts';
 import { NOT_INSTALLED, SHELL_CARDS, TOOL_CARDS } from './launch-args.ts';
 import type { LaunchKind, ShellId } from './launch-args.ts';
@@ -152,7 +153,8 @@ export function createToolAvailability(ctx: ToolsCtx): ToolsPart {
         answered = true;
         applyAvailability();
       })
-      .catch(() => {
+      .catch((err: unknown) => {
+        logCaught('new session: installed tools', err);
         // Keep the last known answer: a momentary failure must not turn every
         // card the user just used into `Not installed`.
       });
@@ -162,7 +164,8 @@ export function createToolAvailability(ctx: ToolsCtx): ToolsPart {
         keyStatus = s;
         syncNotice();
       })
-      .catch(() => {
+      .catch((err: unknown) => {
+        logCaught('new session: saved keys', err);
         // Unknown stays unknown, and an unknown makes no claim.
       });
   }

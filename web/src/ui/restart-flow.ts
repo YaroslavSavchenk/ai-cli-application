@@ -46,6 +46,7 @@
  * only honest "you can come back now".
  */
 import { isPort, RESTART_SESSIONS_WOULD_END, type RestartResponse } from '../../../shared/protocol.ts';
+import { formatError } from '../log-core.ts';
 import { errorText } from './util.ts';
 import { SHORTCUT_ADVICE } from './previous-exit-model.ts';
 
@@ -296,7 +297,8 @@ export function createAuthLossRecovery(deps: RecoveryDeps): () => void {
       // gap is measured, and a painting failure must not cancel the recovery.
       deps.setRestarting(true);
       deps.showProbe();
-    } catch {
+    } catch (err) {
+      deps.log('error', `the recovery screen could not be shown: ${formatError(err)}`);
       // The probe below is the part that matters.
     }
     void (async () => {

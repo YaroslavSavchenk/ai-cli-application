@@ -17,7 +17,10 @@
  * server/pty-host-server.ts (serving), server/pty-host-wire.ts (what both
  * sides share), server/pty-host-client.ts (the backend's side).
  *
- * `pty-host.log` honours AI_SM_LOG_LEVEL exactly as server.log does.
+ * `pty-host.log` honours AI_SM_LOG_LEVEL exactly as server.log does. Its warn
+ * and error lines go to the backend's `problems.log` too (Quality Q20), tagged
+ * `[pty-host.log]` for where the lines around them are; server/config-log.ts
+ * `openLogFile` says how two processes share that file.
  *
  * Every import is static, so the whole program is in memory before the first
  * spawn: an installer that prunes this version dir later does not hurt it.
@@ -27,7 +30,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { generateToken } from './auth.ts';
 import { atomicWriteFile } from './config.ts';
-import { createLogger, describeError, resolveLogLevel } from './config-log.ts';
+import { createLogger, describeError, PROBLEMS_LOG, resolveLogLevel } from './config-log.ts';
 import { PtyHostServer, resolveHostBuild, resolveHostTimers } from './pty-host-server.ts';
 import { PTY_HOST_EXIT, PTY_HOST_PROTOCOL, dataDirRefusal, ptyHostPaths, readPtyHostFile } from './pty-host-wire.ts';
 
@@ -44,7 +47,7 @@ if (refusal !== undefined) {
 
 const paths = ptyHostPaths(dataDir);
 const logLevel = resolveLogLevel();
-const log = createLogger(paths.log, logLevel.level);
+const log = createLogger(paths.log, logLevel.level, { file: join(dataDir, PROBLEMS_LOG), tag: 'pty-host.log' });
 if (!logLevel.valid) {
   log('warn', `AI_SM_LOG_LEVEL ${JSON.stringify(logLevel.raw?.slice(0, 32))} is not one of debug|info|warn|error; logging ${logLevel.level}`);
 }

@@ -18,6 +18,10 @@
  *      they surface once per failure streak through `deps.notice`, i.e. one
  *      console line, and the entries wait behind a capped backoff.
  *
+ * What this page cannot deliver any more is kept for the next one (`keep` /
+ * `take`, Quality Q20): a backend that died comes back with a new token, so
+ * the page that saw the outage is the one page that can never report it.
+ *
  * NEVER LOG: the auth token, request/response bodies, terminal input or
  * output bytes, or raw user-typed command text. That rule lives at the CALL
  * SITES; this module cannot see what it is handed.
@@ -35,8 +39,15 @@ export const MAX_MESSAGE_CHARS = 2048;
 export const MAX_BATCH_ENTRIES = 50;
 /** Server body cap is 64 KiB; stay under it with room for the envelope. */
 export const MAX_BATCH_BYTES = 60 * 1024;
-/** A failed flush keeps at most this many NEWEST entries; older ones are dropped. */
+/** A failed flush keeps at most this many entries; `trimEntries` says which go. */
 export const MAX_BUFFER_ENTRIES = 200;
+/**
+ * The most lines kept for the next page load. The route takes 200 debug and
+ * info lines a minute and 300 warn and error lines beside them
+ * (server/api-app.ts): whatever the mix, a boot that brings these along still
+ * has room for its own lines.
+ */
+export const MAX_KEPT_ENTRIES = 100;
 /** Idle batching window. `error` bypasses it. */
 export const FLUSH_MS = 2000;
 /** Retry backoff after a transport failure: 2s, 4s, 8s, 16s, 30s, 30s… */
@@ -71,6 +82,13 @@ export interface LoggerDeps {
   send(entries: readonly ClientLogEntry[]): Promise<SendResult>;
   /** Fire-and-forget delivery during pagehide; no result is observable. */
   beacon(entries: readonly ClientLogEntry[]): void;
+  /**
+   * Put lines where they outlive this page, for the next one to deliver; false
+   * when they could not be put there. Absent (tests): nothing is kept.
+   */
+  keep?(entries: readonly ClientLogEntry[]): boolean;
+  /** Read back what `keep` stored, and clear it. */
+  take?(): ClientLogEntry[];
   /** Schedule `fn` after `ms`; returns its canceller. */
   schedule(fn: () => void, ms: number): () => void;
   /** Console mirror at the entry's own level, so devtools keep working. */
@@ -107,6 +125,19 @@ export function oneLine(s: string): string {
 /** Cut to MAX_MESSAGE_CHARS, marking the cut inside the budget (never past it). */
 export function truncate(s: string): string {
   return s.length <= MAX_MESSAGE_CHARS ? s : `${s.slice(0, MAX_MESSAGE_CHARS - 1)}…`;
+}
+
+/**
+ * A URL keeps its address and loses its query (`?…`, as api.ts writes it): a
+ * browser's own error text can quote a URL whole, and the WebSocket URLs carry
+ * the auth token there. A stack frame keeps the `:line:column` behind it. The
+ * value of a `token` or `ticket` goes first and wherever it stands, so an
+ * address the URL pattern does not know (relative, a quote in it) hides it too.
+ */
+export function stripQueries(s: string): string {
+  return s
+    .replace(/([?&](?:token|ticket)=)[^\s&'"`]*/gi, '$1…')
+    .replace(/\b((?:https?|wss?):\/\/[^\s?'"()]*)\?[^\s'"()]*?((?::\d+){0,2})(?=[\s'"()]|$)/gi, '$1?…$2');
 }
 
 /** One-line, budget-fitting rendering of anything thrown or rejected. */
@@ -151,6 +182,56 @@ export function batchBody(entries: readonly ClientLogEntry[]): string {
   return JSON.stringify({ entries });
 }
 
+/** Least worth keeping first. */
+const DROP_ORDER: readonly LogLevel[] = ['debug', 'info', 'warn', 'error'];
+
+/**
+ * Cut `buf` to `max` entries in place and return how many went. The least
+ * severe go first, the oldest of them before the newer: while the backend is
+ * gone every poll and reconnect writes a line, and those must not push out the
+ * error that says why (Quality Q20).
+ */
+export function trimEntries(buf: ClientLogEntry[], max: number): number {
+  const total = Math.max(0, buf.length - max);
+  let over = total;
+  for (const level of DROP_ORDER) {
+    for (let i = 0; over > 0 && i < buf.length; ) {
+      if ((buf[i] as ClientLogEntry).level === level) {
+        buf.splice(i, 1);
+        over -= 1;
+      } else i += 1;
+    }
+  }
+  return total;
+}
+
+/** The stored lines of an earlier page. Anything that is not one is left out. */
+export function parseKept(raw: string | null): ClientLogEntry[] {
+  let list: unknown = null;
+  try {
+    list = JSON.parse(raw ?? 'null');
+  } catch {
+    return [];
+  }
+  if (!Array.isArray(list)) return [];
+  const out: ClientLogEntry[] = [];
+  for (const item of list as unknown[]) {
+    if (item === null || typeof item !== 'object') continue;
+    const { level, at, message } = item as Partial<Record<keyof ClientLogEntry, unknown>>;
+    if (typeof at !== 'string' || typeof message !== 'string') continue;
+    const known = DROP_ORDER.find((l) => l === level);
+    if (known !== undefined) out.push({ level: known, at, message: truncate(message) });
+  }
+  return out;
+}
+
+/** What to store when `more` joins the lines already kept. */
+export function mergeKept(raw: string | null, more: readonly ClientLogEntry[]): string {
+  const all = [...parseKept(raw), ...more];
+  trimEntries(all, MAX_KEPT_ENTRIES);
+  return JSON.stringify(all);
+}
+
 export class ClientLogger {
   readonly #deps: LoggerDeps;
   readonly #buf: ClientLogEntry[] = [];
@@ -160,6 +241,8 @@ export class ClientLogger {
   #retryMs = RETRY_MIN_MS;
   #failing = false;
   #off = false;
+  /** Off because this page's token died: the next page can still deliver. */
+  #tokenDead = false;
   #held = false;
   #dropped = 0;
 
@@ -194,19 +277,34 @@ export class ClientLogger {
    * PERMANENT_STATUSES, so the page's log transport would switch itself off
    * for the rest of its life over a restart the user asked for.
    *
-   * Lines keep buffering (nothing is lost, the 200-entry cap still applies);
-   * only the sending stops. Armed and disarmed by state.setRestarting(), the
-   * same flag that parks the session poll and the sockets.
+   * Lines keep buffering; only the sending stops. What waits already is kept
+   * for the next page at once: the gap normally ends in a reload, or in a new
+   * window that opens before this one closes. Armed and disarmed by
+   * state.setRestarting(), the same flag that parks the session poll and the
+   * sockets.
    */
   hold(): void {
     this.#held = true;
     this.#disarm();
+    this.#keepAll();
   }
 
   /** The gap is over: send what piled up, on the normal idle window. */
   resume(): void {
     if (!this.#held) return;
     this.#held = false;
+    this.restore();
+  }
+
+  /** Take the lines an earlier page (or `hold`) kept, in front of this page's own. */
+  restore(): void {
+    if (this.#off) return; // Nothing of this page is sent any more: leave them for the next.
+    try {
+      this.#buf.unshift(...(this.#deps.take?.() ?? []));
+      this.#trim();
+    } catch {
+      // Unreadable storage: this page's own lines still go.
+    }
     if (this.#buf.length > 0) this.#arm(this.#failing ? this.#retryMs : FLUSH_MS);
   }
 
@@ -225,10 +323,15 @@ export class ClientLogger {
 
   log(level: LogLevel, message: string): void {
     try {
-      const text = truncate(oneLine(message));
+      const text = truncate(stripQueries(oneLine(message)));
       this.#deps.mirror(level, text);
-      if (this.#off) return;
-      this.#buf.push({ level, at: this.#deps.nowIso(), message: text });
+      if (this.#off && !this.#tokenDead) return;
+      const entry = { level, at: this.#deps.nowIso(), message: text };
+      if (this.#off) {
+        this.#deps.keep?.([entry]);
+        return;
+      }
+      this.#buf.push(entry);
       this.#trim();
       // `error` goes now — a crash is exactly the case where the next 2s may
       // never arrive. A batch-sized buffer goes now too, so a burst does not
@@ -274,7 +377,14 @@ export class ClientLogger {
     if (PERMANENT_STATUSES.has(result.status)) {
       // The endpoint is not there (or this page's token is dead). Stop for
       // good: keep mirroring to the console, deliver nothing, retry nothing.
+      // A dead token is this page's problem only: the backend came back as a
+      // new process, and the page that loads next delivers these lines.
       this.#off = true;
+      if (result.status === 401 || result.status === 403) {
+        this.#tokenDead = true;
+        this.#buf.unshift(...batch);
+        this.#keepAll();
+      }
       this.#buf.length = 0;
       this.#deps.notice(
         `client logging off — /api/client-log answered ${result.status}; lines stay in this console`,
@@ -309,10 +419,16 @@ export class ClientLogger {
   /**
    * Page is going away: hand everything to the fire-and-forget transport. No
    * awaiting is possible here, so nothing is requeued and nothing is retried.
+   * While the backend does not answer (or delivery is held) that transport
+   * would lose the lines: a page that leaves keeps them for the next one, a
+   * page that is only hidden goes on holding them itself.
    */
-  flushOnHide(): void {
+  flushOnHide(leaving = true): void {
     try {
       if (this.#off) return;
+      if (this.#failing || this.#held) {
+        if (!leaving || this.#keepAll()) return;
+      }
       this.#disarm();
       // Bounded: a pagehide handler must not run long, and the transport has
       // its own per-request size cap.
@@ -325,10 +441,17 @@ export class ClientLogger {
   }
 
   #trim(): void {
-    const over = this.#buf.length - MAX_BUFFER_ENTRIES;
-    if (over > 0) {
-      this.#buf.splice(0, over); // keep the NEWEST 200
-      this.#dropped += over;
+    this.#dropped += trimEntries(this.#buf, MAX_BUFFER_ENTRIES);
+  }
+
+  /** Move the buffer to where it outlives this page; true once it is there. */
+  #keepAll(): boolean {
+    try {
+      if (this.#buf.length > 0 && this.#deps.keep?.(this.#buf) !== true) return false;
+      this.#buf.length = 0;
+      return true;
+    } catch {
+      return false;
     }
   }
 

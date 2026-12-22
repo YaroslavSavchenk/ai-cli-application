@@ -17,7 +17,8 @@ import { tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { isDirectory, runChild } from './config.ts';
 import { GithubError, parseGithubRepoPath, type SpawnLike } from './github-parse.ts';
-import { assertVacant, ScaffoldError, CLONE_TIMEOUT_MS } from './scaffold.ts';
+import { assertVacant, removeOwnDir, ScaffoldError, CLONE_TIMEOUT_MS } from './scaffold.ts';
+import type { Logger } from './config-log.ts';
 
 /** Reject absurdly long clone urls before parsing them. */
 const MAX_CLONE_URL_LEN = 2048;
@@ -128,6 +129,7 @@ export async function cloneIntoDestination(
   dest: string,
   authUrl: string,
   token: string,
+  log: Logger,
 ): Promise<void> {
   // 3. Dest no-clobber rules (reused from scaffold): absolute, not an existing
   //    non-empty dir / non-directory. Checked BEFORE the parent rules so no
@@ -219,17 +221,11 @@ export async function cloneIntoDestination(
    * `!existedBefore` is the broader "we could not see anything there" — it
    * also covers a dangling symlink at `destAbs` (rmSync removes the LINK, not
    * its target — measured) and an unreadable parent (EACCES), where the
-   * removal then simply fails and is swallowed. Both stay bounded to
+   * removal then simply fails (one warn line). Both stay bounded to
    * `destAbs` itself; the owner dir is removed non-recursively.
    */
   const undoOurDirs = (): void => {
-    if (!existedBefore) {
-      try {
-        rmSync(destAbs, { recursive: true, force: true });
-      } catch {
-        // Best-effort cleanup.
-      }
-    }
+    if (!existedBefore) removeOwnDir(destAbs, log);
     if (createdOwnerDir !== undefined) {
       try {
         rmdirSync(createdOwnerDir); // ENOTEMPTY (someone else's data) -> keep it

@@ -8,7 +8,8 @@
  *
  * How: the function called directly on a fresh session, with `Date.now`
  * mocked to a minute in the past — the wall clock stepping back between the
- * session's start and its summary.
+ * session's start and its summary — and with `performance.now` stepped by hand
+ * for the once-a-minute rule (Q20: once a second these were 81 % of the log).
  *
  * NOT claimed: the summary's place in server.log and its byte counts on a real
  * server (`logging.test.ts`, the ws input/output lines).
@@ -37,5 +38,42 @@ test('a wall clock stepped back never makes a traffic summary\'s duration negati
     const ms = /over (-?\d+)ms$/.exec(line)?.[1];
     assert.ok(ms !== undefined, `a duration in ${line}`);
     assert.ok(Number(ms) >= 0 && Number(ms) < 60_000, `a duration from a monotonic clock, not the stepped wall: ${line}`);
+  }
+});
+
+test('one line per direction per session per minute, however much passes; a forced one at once', () => {
+  let clock = 1_000;
+  const now = mock.method(performance, 'now', () => clock);
+  try {
+    const session = newSession(sessionInfo(), false);
+    const lines: string[] = [];
+    const chunk = (force = false): void => {
+      session.outBytes += 10;
+      session.outChunks += 1;
+      session.inBytes += 1;
+      session.inFrames += 1;
+      flushOutputLog((_level, message) => lines.push(message), 'S1', session, force);
+    };
+    // Ten chunks a second for 59.9 s: nothing yet.
+    for (let i = 0; i < 599; i += 1) {
+      clock += 100;
+      chunk();
+    }
+    assert.deepEqual(lines, []);
+    clock += 100;
+    chunk();
+    assert.deepEqual(lines, [
+      'S1 output 6000 bytes in 600 chunk(s) over 60000ms',
+      'S1 input 600 bytes in 600 frame(s) over 60000ms',
+    ]);
+    // The next minute starts from zero; the session's end does not wait for it.
+    clock += 5_000;
+    chunk(true);
+    assert.deepEqual(lines.slice(2), [
+      'S1 output 10 bytes in 1 chunk(s) over 5000ms',
+      'S1 input 1 bytes in 1 frame(s) over 5000ms',
+    ]);
+  } finally {
+    now.mock.restore();
   }
 });

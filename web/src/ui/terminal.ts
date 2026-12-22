@@ -47,7 +47,7 @@ import { FitAddon } from '@xterm/addon-fit';
 import { WebglAddon } from '@xterm/addon-webgl';
 import { SCROLLBACK_LINES, type EarlyExit, type SessionInfo } from '../../../shared/protocol.ts';
 import { SessionSocket, type ConnState, type SocketHandlers } from '../ws.ts';
-import { log } from '../log.ts';
+import { formatError, log } from '../log.ts';
 import { isCopyChord, isLinkActivation, isOpenableLink, isPasteChord } from './keys.ts';
 import { followsOutput } from './prefs-model.ts';
 import {
@@ -170,6 +170,10 @@ export function watchTerminalFont(): void {
 let clipboardRefusalLogged = false;
 /** The same, for a clipboard the browser will not let us write. */
 let clipboardWriteRefusalLogged = false;
+/** One line per page: without a GPU every terminal says the same. */
+let webglFailureLogged = false;
+/** One line per page: a fit that throws does so on every resize. */
+let fitFailureLogged = false;
 
 /**
  * Open a terminal hyperlink in the system browser. The address comes from PTY
@@ -319,6 +323,7 @@ export class TerminalView {
     try {
       const webgl = new WebglAddon();
       webgl.onContextLoss(() => {
+        log.warn('terminal: the graphics context was lost; drawing without it');
         webgl.dispose(); // xterm falls back to the DOM renderer.
         if (this.#webgl === webgl) this.#webgl = null;
       });
@@ -326,8 +331,12 @@ export class TerminalView {
       this.term.loadAddon(webgl);
       this.#webgl = webgl;
       this.#webglCanvases = [...container.querySelectorAll('canvas')].filter((c) => !before.has(c));
-    } catch {
+    } catch (err) {
       // WebGL unavailable — DOM renderer fallback.
+      if (!webglFailureLogged) {
+        webglFailureLogged = true;
+        log.warn(`terminal: no WebGL, drawing without it: ${formatError(err)}`);
+      }
     }
     this.#fitNow(false);
     this.#observer = new ResizeObserver(() => this.#scheduleFit());
@@ -495,7 +504,12 @@ export class TerminalView {
     const beforeRows = this.term.rows;
     try {
       this.#fit.fit();
-    } catch {
+    } catch (err) {
+      // The program in the terminal keeps the old size.
+      if (!fitFailureLogged) {
+        fitFailureLogged = true;
+        log.warn(`terminal: the size could not be measured: ${formatError(err)}`);
+      }
       return false;
     }
     if (report && (this.term.cols !== beforeCols || this.term.rows !== beforeRows)) {

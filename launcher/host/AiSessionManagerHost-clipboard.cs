@@ -104,7 +104,7 @@ namespace AiSessionManager
             if (!Uri.TryCreate(e.Source, UriKind.Absolute, out source)
                 || !IsLaunchOrigin(source))
             {
-                Log("web message ignored: not from the launch origin.");
+                Log(Warn, "web message ignored: not from the launch origin.");
                 return;
             }
 
@@ -118,12 +118,12 @@ namespace AiSessionManager
             }
             catch (Exception)
             {
-                Log("web message ignored: not a string.");
+                Log(Warn, "web message ignored: not a string.");
                 return;
             }
             if (webMessageText == null || webMessageText.Length > MaxWebMessageLength)
             {
-                Log("web message ignored: empty, or over the length cap.");
+                Log(Warn, "web message ignored: empty, or over the length cap.");
                 return;
             }
             // The channel's one other kind (Q17 P2): the WHOLE message is the
@@ -139,13 +139,13 @@ namespace AiSessionManager
             {
                 // No reply: an unknown kind has no protocol to reply in, and a
                 // reply would tell a page that is not ours that someone is here.
-                Log("web message ignored: unknown kind.");
+                Log(Warn, "web message ignored: unknown kind.");
                 return;
             }
             int count = messageLines.Length - 1;
             if (count < 1 || count > MaxCopyFilesPaths)
             {
-                Log("copy-files refused: " + count.ToString(CultureInfo.InvariantCulture)
+                Log(Warn, "copy-files refused: " + count.ToString(CultureInfo.InvariantCulture)
                     + " items, outside the allowed 1..100.");
                 PostCopyFilesReply(wv, CopyFilesFailed);
                 return;
@@ -160,7 +160,7 @@ namespace AiSessionManager
                 if (!IsAcceptableWindowsPath(pathLine))
                 {
                     // The index and the total are counts, not content.
-                    Log("copy-files refused: item "
+                    Log(Warn, "copy-files refused: item "
                         + i.ToString(CultureInfo.InvariantCulture) + " of "
                         + count.ToString(CultureInfo.InvariantCulture)
                         + " is not a well-formed Windows location.");
@@ -294,7 +294,7 @@ namespace AiSessionManager
                 // Path.GetFullPath and rethrows an ArgumentException whose
                 // message INTERPOLATES THE PATH. Logging ex.Message would put
                 // a user's file path in host.log on that very path.
-                Log("copy-files failed: the clipboard refused the file list ("
+                Log(Warn, "copy-files failed: the clipboard refused the file list ("
                     + ex.GetType().Name + ").");
                 return false;
             }
@@ -310,7 +310,7 @@ namespace AiSessionManager
             {
                 // Class only, same rule as above: nothing from this region
                 // ever puts an exception MESSAGE in host.log.
-                Log("copy-files: the reply could not be posted ("
+                Log(Warn, "copy-files: the reply could not be posted ("
                     + ex.GetType().Name + "); non-fatal.");
             }
         }

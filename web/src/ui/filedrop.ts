@@ -42,6 +42,7 @@
  * flashed AFTER the release — a statusline that talks while the pointer moves
  * is noise nobody can read mid-drag.
  */
+import { formatError, log } from '../log.ts';
 import { flash } from './statusline.ts';
 import { ghostTransform, isDragging } from './dnd.ts';
 import { isEditableTarget, isTerminalTarget, OPEN_MODAL_SELECTOR } from './keys.ts';
@@ -564,13 +565,15 @@ async function offer(
   let walk: WalkResult;
   try {
     walk = await walkDrop(tops);
-  } catch {
+  } catch (err) {
+    log.error(`drop: the walk failed: ${formatError(err)}`);
     say(WALK_FAILED);
     return;
   }
   // Nothing readable came back, and something refused to be read: the drop
   // exists, the app just cannot see into it.
   if (walk.files.length === 0 && walk.folders.length === 0 && walk.unreadable > 0) {
+    log.warn(`drop: nothing in it could be read (${walk.unreadable} refused)`);
     say(WALK_FAILED);
     return;
   }

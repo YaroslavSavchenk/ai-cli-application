@@ -34,6 +34,7 @@ import { spawn } from 'node:child_process';
 import { mkdirSync, readdirSync, rmSync, statSync } from 'node:fs';
 import { dirname, isAbsolute, resolve } from 'node:path';
 import { runChild } from './config.ts';
+import { oneLine, type Logger } from './config-log.ts';
 
 /** Carries an HTTP status so the API layer can map it directly (like FsBrowseError). */
 export class ScaffoldError extends Error {
@@ -60,6 +61,20 @@ function hasBadUrlChar(url: string): boolean {
     if (c <= 0x20 || c === 0x7f) return true;
   }
   return false;
+}
+
+/**
+ * Remove a folder THIS request created, after its `git init` or clone failed.
+ * Never throws: the failure before it is the answer. A folder that stays is
+ * said, because the next try at the same place is refused as "not empty".
+ */
+export function removeOwnDir(abs: string, log: Logger): void {
+  try {
+    rmSync(abs, { recursive: true, force: true });
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code ?? 'remove failed';
+    log('warn', `the folder of a failed project creation or clone could not be removed (${code}): ${oneLine(abs)}`);
+  }
 }
 
 /**
@@ -107,7 +122,7 @@ export function assertVacant(absPath: string): void {
  * otherwise silently anchor a relative path to the server's cwd instead of
  * 400-ing.)
  */
-export async function createLocalDir(absPath: string, gitInit: boolean): Promise<string> {
+export async function createLocalDir(absPath: string, gitInit: boolean, log: Logger): Promise<string> {
   if (!isAbsolute(absPath)) throw new ScaffoldError(400, 'path must be absolute');
   const abs = resolve(absPath);
 
@@ -132,13 +147,7 @@ export async function createLocalDir(absPath: string, gitInit: boolean): Promise
     } catch (err) {
       // Clean up a dir WE created (mkdir made the leaf); never remove a
       // pre-existing user directory.
-      if (!existedBefore) {
-        try {
-          rmSync(abs, { recursive: true, force: true });
-        } catch {
-          // Best-effort cleanup.
-        }
-      }
+      if (!existedBefore) removeOwnDir(abs, log);
       throw err;
     }
   }
@@ -158,7 +167,7 @@ export async function createLocalDir(absPath: string, gitInit: boolean): Promise
  * the git argv and the failure cleanup all reason about one and the same
  * directory. (isAbsolute stays before resolve for the same reason as there.)
  */
-export async function cloneRepo(url: string, destAbs: string): Promise<string> {
+export async function cloneRepo(url: string, destAbs: string, log: Logger): Promise<string> {
   validateCloneUrl(url);
   if (!isAbsolute(destAbs)) throw new ScaffoldError(400, 'dest must be absolute');
   const abs = resolve(destAbs);
@@ -191,13 +200,7 @@ export async function cloneRepo(url: string, destAbs: string): Promise<string> {
   } catch (err) {
     // Clean up a dest WE created (git makes the leaf dir); never remove a
     // pre-existing user directory.
-    if (!existedBefore) {
-      try {
-        rmSync(abs, { recursive: true, force: true });
-      } catch {
-        // Best-effort cleanup.
-      }
-    }
+    if (!existedBefore) removeOwnDir(abs, log);
     throw err instanceof ScaffoldError ? err : new ScaffoldError(500, 'failed to clone repository');
   }
   return abs;

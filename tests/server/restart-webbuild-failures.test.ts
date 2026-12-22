@@ -16,15 +16,17 @@
  *
  * NOT claimed here: the good path — `tests/server/restart-webbuild.test.ts`.
  */
-import { test } from 'node:test';
+import { mock, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { EventEmitter } from 'node:events';
+import { EventEmitter, once } from 'node:events';
 import { spawn, type ChildProcess } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
+import fs, { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { RestartRefusal, REFUSED_BUILD, REFUSED_DEPENDENCIES } from '../../server/restart.ts';
 import {
   buildFrontend,
+  revertFrontend,
   swapFrontend,
   BUILD_KILL_GRACE_MS,
   BUILD_OUTPUT_TAIL_BYTES,
@@ -297,10 +299,13 @@ test('web build: a vite that IGNORES SIGTERM is SIGKILLed after the grace — ne
   const fx = buildFixture();
   const stubborn = spawn(
     process.execPath,
-    ['-e', "process.on('SIGTERM', () => {}); setInterval(() => {}, 1000);"],
+    ['-e', "process.on('SIGTERM', () => {}); setInterval(() => {}, 1000); console.log('deaf');"],
     { stdio: ['ignore', 'pipe', 'pipe'] },
   );
   try {
+    // Not before it traps the signal: a node that starts slower than timeoutMs
+    // dies of the SIGTERM instead (6 of 200 runs on a loaded machine).
+    await once(stubborn.stdout, 'data');
     await assert.rejects(
       buildFrontend({
         repoRoot: fx.root,
@@ -503,6 +508,44 @@ test('web build: when the restore ALSO fails, the loud both-renames-failed line 
     );
     assert.ok(!existsSync(nextDir), 'the staged output is still cleaned up');
   } finally {
+    rmSync(fx.root, { recursive: true, force: true });
+  }
+});
+
+test('web build: a revert that can put NEITHER build back says the app has no frontend', async () => {
+  // The same squatter as above, but no logger runs between the revert's two
+  // renames: a spy on renameSync puts it there.
+  const fx = buildFixture();
+  const prevDir = join(fx.root, 'web', 'dist-prev');
+  try {
+    const real = fs.renameSync;
+    let squat = false;
+    mock.method(fs, 'renameSync', ((from: string, to: string) => {
+      if (squat && from === prevDir) {
+        mkdirSync(join(fx.dist, 'assets'), { recursive: true });
+        writeFileSync(join(fx.dist, 'assets', 'squatter.js'), '//');
+      }
+      real(from, to);
+    }) as typeof fs.renameSync);
+    syncBuiltinESMExports();
+    const opts = {
+      repoRoot: fx.root,
+      webDistDir: fx.dist,
+      log: (level: 'debug' | 'info' | 'warn' | 'error', message: string): void => void fx.lines.push(`[${level}] ${message}`),
+      spawnFn: fakeVite({ code: 0, write: (outDir: string) => writeBuild(outDir, '20260908-1200-newnew1') }),
+    };
+    await buildFrontend(opts);
+    const swapped = swapFrontend(opts);
+    squat = true;
+    fx.lines.length = 0;
+    revertFrontend({ ...opts, ...swapped });
+    assert.equal(fx.lines.length, 2, fx.lines.join('\n'));
+    assert.match(fx.lines[0] as string, /^\[error\] could not put the old frontend back: .*ENOTEMPTY/);
+    assert.match(fx.lines[1] as string, /^\[error\] nor the new one: the app has no frontend to serve until the next build: .*ENOTEMPTY/);
+    assert.ok(existsSync(prevDir), 'the old build is still on disk');
+  } finally {
+    mock.restoreAll();
+    syncBuiltinESMExports();
     rmSync(fx.root, { recursive: true, force: true });
   }
 });

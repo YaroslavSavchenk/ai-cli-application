@@ -25,6 +25,7 @@ import {
   clampFilesWidth,
   state,
 } from './state-core.ts';
+import { log } from './log.ts';
 import { reconcileViews } from './state-views.ts';
 import { newEditorSlot } from './state-editor.ts';
 import type { LayoutSnapshot } from './ui/resume-layout-model.ts';
@@ -112,6 +113,14 @@ let lastKnownRun: string | null = null;
 /** True once `loadUi` has run: before that a save would write an empty bag. */
 let uiLoaded = false;
 
+/** The storage refusal has its line; every later save would repeat it. */
+let saveFailureLogged = false;
+
+/** The error's kind only: a JSON error's message quotes the text it read (tab titles, paths). */
+function errorName(err: unknown): string {
+  return err instanceof Error ? err.name : 'unknown';
+}
+
 /**
  * Adopt the run a restart/update handed over to (Nocturne B6, D3) and stamp the
  * bag with it, so the `location.reload()` that follows reads the bag as its OWN
@@ -148,8 +157,12 @@ export function saveUi(): void {
         run: state.serverStartedAt ?? lastKnownRun,
       }),
     );
-  } catch {
+  } catch (err) {
     // Storage full/unavailable — UI still works, arrangement just won't survive reload.
+    if (!saveFailureLogged) {
+      saveFailureLogged = true;
+      log.warn(`the tab arrangement could not be stored: ${errorName(err)}`);
+    }
   }
 }
 
@@ -481,7 +494,8 @@ function readStoredBag(): Record<string, unknown> | null {
   let parsed: unknown = null;
   try {
     parsed = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? 'null');
-  } catch {
+  } catch (err) {
+    log.warn(`the stored tab arrangement could not be read: ${errorName(err)}`);
     parsed = null;
   }
   return parsed !== null && typeof parsed === 'object' ? (parsed as Record<string, unknown>) : null;

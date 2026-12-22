@@ -287,7 +287,7 @@ export function createUpgradeHandler(deps: WsDeps): UpgradeHandler {
         // NOT logged here. xterm.js emits one `input` frame per KEYSTROKE, so a
         // line per frame is a line per key. SessionManager.write() accumulates
         // the BYTE COUNT (never the bytes — this is what the user types,
-        // passwords included) and flushes one summary line per second.
+        // passwords included) and flushes one summary line per minute.
         sessions.write(sessionId, msg.data);
       } else if (msg.type === 'resize' && isValidDim(msg.cols) && isValidDim(msg.rows)) {
         wsLog('debug', `session ${sessionId}: resize ${msg.cols}x${msg.rows}`);

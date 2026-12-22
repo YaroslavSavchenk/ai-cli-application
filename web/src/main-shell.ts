@@ -84,6 +84,7 @@ import {
 import { deleteDialogEscape, isDeleteDialogOpen } from './ui/delete-dialog.ts';
 import { focusOwnerOpen, isEditableTarget, isTerminalTarget, shouldRefocusTerminal } from './ui/keys.ts';
 import { formatError, log } from './log.ts';
+import { logCaught } from './log-caught.ts';
 import { el, button, setFocusFallback } from './ui/util.ts';
 import { gearIcon } from './ui/icons.ts';
 
@@ -712,7 +713,8 @@ function nextEditorSlot(v: st.ViewState, from: number): number {
         st.setBackendReachable(true);
         st.setSessions(list);
       })
-      .catch(() => {
+      .catch((err: unknown) => {
+        logCaught('session poll', err);
         // 401/403 already took the page over via onAuthError; anything else
         // is the backend gone/unreachable. Two misses to skip one-off blips.
         pollFailures++;
@@ -750,7 +752,8 @@ function nextEditorSlot(v: st.ViewState, from: number): number {
         st.setRuntime(r);
         applyRuntime();
       })
-      .catch(() => {
+      .catch((err: unknown) => {
+        logCaught('runtime poll', err);
         // The session poll already owns the reachable/offline readout; a
         // missed update check is simply asked again in 30 s.
       });

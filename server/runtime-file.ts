@@ -92,8 +92,10 @@ export function removeOwnRuntimeFile(file: string, self: RuntimeOwner, log: Logg
   }
   try {
     unlinkSync(file);
-  } catch {
-    // Gone in between — the outcome we wanted.
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code ?? 'unlink failed';
+    // ENOENT: gone in between — the outcome we wanted.
+    if (code !== 'ENOENT') log('warn', `runtime.json could not be removed (${code}); it names a backend that is gone`);
   }
 }
 

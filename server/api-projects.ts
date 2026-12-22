@@ -145,7 +145,7 @@ export async function projectRoutes(
         // never be three different places. Rationale for the split: see
         // PATH NORMALIZATION in server/scaffold.ts.
         try {
-          createdPath = await createLocalDir(body.path, body.gitInit ?? true);
+          createdPath = await createLocalDir(body.path, body.gitInit ?? true, log);
         } catch (err) {
           if (err instanceof ScaffoldError) {
             sendError(res, err.status, err.message);
@@ -201,7 +201,7 @@ export async function projectRoutes(
       // NORMALIZATION in server/scaffold.ts.
       let destAbs: string;
       try {
-        destAbs = await cloneRepo(body.url, body.dest);
+        destAbs = await cloneRepo(body.url, body.dest, log);
       } catch (err) {
         if (err instanceof ScaffoldError) {
           sendError(res, err.status, err.message);

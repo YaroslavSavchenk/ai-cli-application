@@ -169,9 +169,12 @@ function freeze(pid: number, ms: number): Promise<void> {
 /**
  * The boot's connect windows (server/pty-host-broker.ts): 3 attempts of 2 s
  * with 0.5 s between them. FREEZE_ONE_MS outlasts the first attempt and ends
- * inside the second; FREEZE_ALL_MS outlasts all three (and the boot).
+ * before the third does; FREEZE_ALL_MS outlasts all three (and the boot). The
+ * freeze starts BEFORE the backend does, so it must also cover a slow start:
+ * at 3200 a node that took 1.4 s to boot on a loaded machine connected so late
+ * that its first attempt still got its answer (seen 2026-12-22).
  */
-const FREEZE_ONE_MS = 3200;
+const FREEZE_ONE_MS = 4500;
 const FREEZE_ALL_MS = 9000;
 
 test('a pty-host that misses the first boot connect is still re-attached: its sessions are adopted', async () => {

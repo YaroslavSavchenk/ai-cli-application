@@ -134,7 +134,9 @@ survives a restart. A restart handoff's hint beats the remembered port (see
 [restart-and-recovery.md](restart-and-recovery.md)), and an OS-assigned port
 is the fallback when the port tried first is taken; a remembered port that was
 busy is kept, not overwritten, so the next start tries it again. The server
-logs to `server.log` in the data dir, never stdout. Everything in the data
+logs to `server.log` in the data dir, never stdout; `problems.log` beside it
+repeats only the warnings and errors, and `backend-stderr.log` holds what a
+backend started by the launcher printed before it could log. Everything in the data
 dir: [app-data.md](app-data.md).
 
 ## Continuous integration
@@ -161,6 +163,9 @@ default). Both are floored at 1000 ms — they move a clock that talks to
 api.github.com, and a smaller value would be a request flood rather than a
 faster test. A developer clone never checks for updates at all, and neither
 does a bundle whose version is `0.0.0-*`.
+
+`AI_SM_PRUNE_DELAY_MS` sets how long after the first window an installed app
+removes its old versions (60 s by default, at least 100 ms).
 
 The GitHub REST seam, `AI_SM_GITHUB_API_BASE`, is the same kind of switch:
 [github.md § Test-only seam](github.md#test-only-seam). The restart's own

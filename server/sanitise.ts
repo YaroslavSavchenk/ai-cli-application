@@ -34,6 +34,23 @@ export function clean(value: unknown, max: number): string {
   return stripped.length > max ? stripped.slice(0, max) : stripped;
 }
 
+/**
+ * Bidirectional formatting characters — LRM/RLM, ALM, the embeddings and
+ * overrides U+202A–202E, the isolates U+2066–2069.
+ */
+const BIDI_CONTROLS = /[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g;
+
+/**
+ * The text without them. `clean` keeps them (they are not C0/C1), yet one of
+ * them in a line reorders what follows it on screen and in a log viewer, so
+ * the text a user reads is not the text that was printed (the "Trojan Source"
+ * trick). Untrusted program output never carries them into a banner, a runtime
+ * field or a log.
+ */
+export function stripBidi(text: string): string {
+  return text.replace(BIDI_CONTROLS, '');
+}
+
 /** Plain object or undefined (arrays and null are not records). */
 export function plainObject(value: unknown): Record<string, unknown> | undefined {
   return value !== null && typeof value === 'object' && !Array.isArray(value)

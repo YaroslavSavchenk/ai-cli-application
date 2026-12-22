@@ -100,6 +100,8 @@ export class SessionSocket {
       try {
         msg = JSON.parse(ev.data) as ServerMessage;
       } catch {
+        // Output of the session is lost with it. SIZE only, never the content.
+        log.warn(`ws session ${this.sessionId} sent a frame that is not JSON (${ev.data.length} chars)`);
         return;
       }
       switch (msg.type) {
@@ -310,7 +312,7 @@ export function startPresence(onLatency?: (ms: number | null) => void): void {
       try {
         msg = JSON.parse(ev.data);
       } catch {
-        return;
+        return; // Not a pong: it costs one latency reading, and the next ping asks again.
       }
       const m = msg as { type?: unknown; t?: unknown };
       if (m.type === 'pong' && typeof m.t === 'number' && Number.isFinite(m.t)) {

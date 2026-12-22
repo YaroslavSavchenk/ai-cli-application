@@ -29,9 +29,9 @@ Status: see the table below (updated 2026-12-22, Q18–Q21 added). Conventions: 
 | Q16 | Out of memory inside WSL: every session process is the kernel's first choice (`oom_score_adj` 500), the backend and the pty-host the last | landed | — | 2026-11-24 |
 | Q17 | When WSL goes down: a notice that says what happened, one button that starts everything again, the sessions resumed in their panes | landed | `.claude/plans/quality/PLAN-Q17.md` | 2026-11-24 |
 | Q18 | Claude Code always on the latest version: checked at every start, installed by itself, a button when one comes out while the app is open | todo | `.claude/plans/quality/PLAN-Q18.md` | — |
-| Q19 | Unneeded data goes: old app versions (current + 1 previous stay), leftovers of removed features | todo | — | — |
-| Q20 | Every error is logged, in every part of the app, and found at once: the gaps closed, `problems.log`, byte counts per minute, timings of launcher and window | todo | — | — |
-| Q21 | The app opens faster: the launcher's 1 s waits out, then the window beside the backend start, measured | todo | — | — |
+| Q19 | Unneeded data goes: old app versions (current + 1 previous stay), leftovers of removed features | landed | — | 2026-12-22 |
+| Q20 | Every error is logged, in every part of the app, and found at once: the gaps closed, `problems.log`, byte counts per minute, timings of launcher and window | landed | — | 2026-12-22 |
+| Q21 | The app opens faster: the launcher's 1 s waits out (P1: 2.8 → 1.9 s in DEV) | landed | — | 2026-12-22 |
 
 ## Resume here
 
@@ -270,5 +270,8 @@ v1 storage / Legacy theme migrations, `?demo` out of the prod bundle.
   secret reaches any of these files.
 - **Q21** — P1: `Wait-ForHealthy` polls about every 100 ms instead of every
   second, the host-ready wait likewise; before and after from Q20's times, ten
-  dev launches each. P2 (the window opens while the backend still starts) only
-  after P1's numbers, with its own spec: it changes how the host gets its URL.
+  dev launches each. Measured
+  in DEV, warm, median of process start to window ready: 2819 ms before (10
+  launches), 1883 and 1958 ms after (2 × 10). P2 (the window opens while the
+  backend still starts) is not built: it would save at most ~300 ms to a
+  usable page. Decide it on the installed app's `launcher.log`, with a spec.

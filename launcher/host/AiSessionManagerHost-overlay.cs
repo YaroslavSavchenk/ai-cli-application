@@ -200,7 +200,7 @@ namespace AiSessionManager
             }
             catch (Exception ex)
             {
-                Log("mascot overlay could not be scheduled (" + ex.GetType().Name
+                Log(Warn, "mascot overlay could not be scheduled (" + ex.GetType().Name
                     + "); the app window is unaffected.");
             }
         }
@@ -269,7 +269,7 @@ namespace AiSessionManager
             }
             catch (Exception ex)
             {
-                Log("mascot overlay could not be created (" + ex.GetType().Name
+                Log(Warn, "mascot overlay could not be created (" + ex.GetType().Name
                     + "); the app window is unaffected.");
                 DisposeMascotOverlay();
             }
@@ -308,7 +308,7 @@ namespace AiSessionManager
             {
                 string detail = done.Exception == null
                     ? "no detail" : done.Exception.GetBaseException().GetType().Name;
-                Log("mascot overlay: WebView2 initialization failed (" + detail
+                Log(Warn, "mascot overlay: WebView2 initialization failed (" + detail
                     + "); the app window is unaffected.");
                 DeferDisposeMascotOverlay();
                 return;
@@ -361,7 +361,7 @@ namespace AiSessionManager
             }
             catch (Exception ex)
             {
-                Log("mascot overlay could not load its page (" + ex.GetType().Name
+                Log(Warn, "mascot overlay could not load its page (" + ex.GetType().Name
                     + "); the app window is unaffected.");
                 DeferDisposeMascotOverlay();
             }
@@ -401,7 +401,7 @@ namespace AiSessionManager
         // the clicks on it but can no longer answer them is worse than none.
         private static void OverlayInput_Failed(Exception ex)
         {
-            Log("mascot overlay: mouse input could not reach the page ("
+            Log(Warn, "mascot overlay: mouse input could not reach the page ("
                 + ex.GetType().Name + "); the app window is unaffected.");
             // Deferred: this runs inside the overlay's own window procedure.
             DeferDisposeMascotOverlay();
@@ -419,7 +419,7 @@ namespace AiSessionManager
             }
             catch (Exception ex)
             {
-                Log("mascot overlay: its WebView2 could not be closed (" + ex.GetType().Name
+                Log(Warn, "mascot overlay: its WebView2 could not be closed (" + ex.GetType().Name
                     + "); non-fatal.");
             }
         }
@@ -449,7 +449,7 @@ namespace AiSessionManager
             }
             catch (Exception ex)
             {
-                Log("mascot overlay: its composition objects could not be released ("
+                Log(Warn, "mascot overlay: its composition objects could not be released ("
                     + ex.GetType().Name + "); non-fatal.");
             }
         }
@@ -547,7 +547,7 @@ namespace AiSessionManager
                 if (refused && !_strayWindowFailLogged)
                 {
                     _strayWindowFailLogged = true;
-                    Log("mascot overlay: WebView2's Chrome_WidgetWin_1 window refused click-through; non-fatal.");
+                    Log(Warn, "mascot overlay: WebView2's Chrome_WidgetWin_1 window refused click-through; non-fatal.");
                 }
             }
             catch (Exception ex)
@@ -555,7 +555,7 @@ namespace AiSessionManager
                 if (!_strayWindowFailLogged)
                 {
                     _strayWindowFailLogged = true;
-                    Log("mascot overlay: WebView2's Chrome_WidgetWin_1 window could not be checked ("
+                    Log(Warn, "mascot overlay: WebView2's Chrome_WidgetWin_1 window could not be checked ("
                         + ex.GetType().Name + "); non-fatal.");
                 }
             }
@@ -648,7 +648,7 @@ namespace AiSessionManager
             object sender, CoreWebView2ProcessFailedEventArgs e)
         {
             string kind = e == null ? "no detail" : e.ProcessFailedKind.ToString();
-            Log("mascot overlay: WebView2 process failed (" + kind + "); mascots hidden.");
+            Log(Warn, "mascot overlay: WebView2 process failed (" + kind + "); mascots hidden.");
             try
             {
                 _overlayRects = null;
@@ -671,7 +671,7 @@ namespace AiSessionManager
                 if (!_overlayReloadCapLogged)
                 {
                     _overlayReloadCapLogged = true;
-                    Log("mascot overlay: reload cap reached (3 per 10 min); mascots stay hidden.");
+                    Log(Warn, "mascot overlay: reload cap reached (3 per 10 min); mascots stay hidden.");
                 }
                 return;
             }
@@ -688,7 +688,7 @@ namespace AiSessionManager
             }
             catch (Exception ex)
             {
-                Log("mascot overlay: reload could not be scheduled (" + ex.GetType().Name
+                Log(Warn, "mascot overlay: reload could not be scheduled (" + ex.GetType().Name
                     + "); non-fatal.");
             }
         }
@@ -706,7 +706,7 @@ namespace AiSessionManager
             }
             catch (Exception ex)
             {
-                Log("mascot overlay: reload failed (" + ex.GetType().Name + "); non-fatal.");
+                Log(Warn, "mascot overlay: reload failed (" + ex.GetType().Name + "); non-fatal.");
             }
         }
 
@@ -764,7 +764,7 @@ namespace AiSessionManager
             }
             catch (Exception ex)
             {
-                Log("mascot overlay: the app-active state could not be read (" + ex.GetType().Name
+                Log(Warn, "mascot overlay: the app-active state could not be read (" + ex.GetType().Name
                     + "); non-fatal.");
             }
         }
@@ -795,7 +795,7 @@ namespace AiSessionManager
             {
                 // Unknown now: the next foreground change posts again.
                 _appActivePosted = null;
-                Log("mascot overlay: app-active could not be posted (" + ex.GetType().Name
+                Log(Warn, "mascot overlay: app-active could not be posted (" + ex.GetType().Name
                     + "); non-fatal.");
             }
         }

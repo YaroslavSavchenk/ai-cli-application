@@ -15,7 +15,7 @@ superseded. Conventions live in `.claude/skills/memory/SKILL.md`.
 - [[terminal-sessions-and-host-exit]] — 2026-09-08: `/login` fix via host focus + the one sanctioned origin-lock exit (Ctrl+click links), clipboard-read, paste chords; Claude · Terminal · Other launch
 - [[restart-preflight-standby]] — 2026-09-08: restart preflights first (deps check, rebuild `web/dist`, standby child over IPC); `422` = refused and untouched (user: "bulletproof")
 - [[backend-restart-same-port]] — 2026-09-06: restart = same-port handoff to a detached child (WebView2 locks the origin); sessions survive only since D9 P4 ([[pty-host-session-survival]])
-- [[log-everything]] — 2026-09-06: `server.log` logs everything by default (byte counts, never bytes), browser lines via `POST /api/client-log`, trust-keyed refusal budget
+- [[log-everything]] — 2026-09-06: `server.log` logs everything by default (byte counts, never bytes), browser lines via `POST /api/client-log`, trust-keyed refusal budget; 2026-12-22: `problems.log`, errors caught in every part of the app
 - [[session-history-resume]] — 2026-09-06: cumulative `history.json` + injected `--session-id` → real per-conversation `--resume`; one-directional transcript prune; `--continue` can't be pinned
 - [[lifecycle-bound-backend]] — sessions die with the app (presence WS + grace timer); its crash-safe journal superseded 2026-09-06 by [[session-history-resume]]
 - [[auto-port-discovery]] — backend picks a free port and publishes runtime.json (port + token); since 2026-09-22 the last port (`last-port.json`) is tried first
@@ -127,6 +127,7 @@ launcher, github, release, project); the link target is still the filename.
 
 - [[2026-11-24-github-sign-in]] — Sign in with GitHub built in (the app's own OAuth App id); the device-flow poll stalled on `slow_down` forever — now interval × 1.2
 - [[2026-11-24-github-repo-refresh]] — a repo created on github.com now shows up: the list is re-asked on every open and on window focus (it loaded once per page); proven live with a real test repo
+- [[2026-12-22-q19-q21-errors-cleanup-start]] — Q19–Q21: every error logged (`problems.log`, `launcher.log`), old versions pruned, start 2.8 → 1.9 s; Opus/Sonnet 5.6, Codex 0.179 models, vite's build lock
 - [[2026-11-24-q16-q17-wsl-crash-recovery]] — Q16 + Q17: the 12:53 WSL OOM stop; exit record + cause verdict, `/api/previous-exit`, host `relaunch`, offline panel, resume into old panes; gate 4811/4811
 - [[2026-11-21-d9-p3-adopt]] — D9 P3: the broker owns only what it adopts — boot adopt, host lost ⇒ group kill + crash; gate finished 2026-11-22 (34 tests, no bug)
 - [[2026-11-22-d9-p5-installer-launcher]] — D9 P5: installer keeps a live pty-host's version, `-Stop` ends a lone pty-host; INCIDENT: an agent's real `-Stop` stopped the installed app twice

@@ -122,8 +122,20 @@ test('an owner that drops and comes back finds the same pty, every byte of the g
 
   o.host.write(id, 'echo AFTER\r');
   await waitUntil(() => (textOf(o, id).includes('AFTER') ? true : undefined), 'AFTER from the new owner');
-  const firstNew = o.chunks.find((c) => c.id === id);
-  assert.equal(firstNew?.offset, snap.endOffset, 'the new owner\'s first chunk starts where the snapshot ended');
+  // The new owner hears output from its connect on, and the snapshot is asked
+  // for after that: a chunk that lands between the two is in both (its offset
+  // says so). So: no hole between any two chunks, and one that starts exactly
+  // where the snapshot ended.
+  const fresh = o.chunks.filter((c) => c.id === id);
+  for (const [i, c] of fresh.slice(1).entries()) {
+    const prev = fresh[i] as (typeof fresh)[number];
+    assert.equal(c.offset, prev.offset + Buffer.byteLength(prev.text), 'offsets are continuous for the new owner');
+  }
+  // Never earlier than what the first owner had: the host sends from now on, it
+  // does not replay the ring to whoever connects (the snapshot is for that).
+  assert.ok((fresh[0]?.offset ?? -1) >= seenEnd, 'nothing the first owner saw is sent again');
+  assert.ok((fresh[0]?.offset ?? Infinity) <= snap.endOffset, 'nothing is missing between the snapshot and its first chunk');
+  assert.ok(fresh.some((c) => c.offset === snap.endOffset), 'a chunk starts where the snapshot ended');
   o.host.kill(id, 'now');
   await waitUntil(() => o.exits.get(id), 'the exit');
   o.host.detach();

@@ -18,7 +18,7 @@
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFile, stat } from 'node:fs/promises';
+import { chmod, readFile, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import {
@@ -31,6 +31,7 @@ import {
 } from '../../server/github.ts';
 import type { Logger } from '../../server/config-log.ts';
 import {
+  SKIP_IF_ROOT,
   waitUntil,
   makeTempDir,
   removeTempDir,
@@ -117,7 +118,6 @@ test('a stored record WITHOUT a source reads as the device flow, and disconnect 
   const root = await makeTempDir('ai-sm-ghtok-legacy-');
   const file = join(root, 'github.json');
   try {
-    const { writeFile } = await import('node:fs/promises');
     await writeFile(
       file,
       JSON.stringify({
@@ -139,6 +139,27 @@ test('a stored record WITHOUT a source reads as the device flow, and disconnect 
     await conn.disconnect();
     assert.deepEqual(conn.status(), { deviceFlowAvailable: true, state: 'disconnected' });
     await assert.rejects(stat(file), 'disconnect deletes github.json for either source');
+  } finally {
+    await removeTempDir(root);
+  }
+});
+
+test('a disconnect that cannot delete github.json says the credential is still on disk, without the token', { skip: SKIP_IF_ROOT }, async () => {
+  const root = await makeTempDir('ai-sm-ghtok-kept-');
+  const file = join(root, 'github.json');
+  const lines: string[] = [];
+  try {
+    await writeFile(file, JSON.stringify({ accessToken: PASTED, login: 'octocat', scope: 'repo' }), { mode: 0o600 });
+    const conn = new GithubConnection({ file, log: (level, message) => lines.push(`${level} ${message}`), clientId: 'Iv1.x' });
+    await chmod(root, 0o500);
+    try {
+      await conn.disconnect();
+    } finally {
+      await chmod(root, 0o700);
+    }
+    assert.ok((await stat(file)).isFile(), 'the unlink really failed');
+    assert.ok(lines.includes('error the github token store could not be removed (EACCES); it is still on disk'), lines.join('\n'));
+    assert.ok(!lines.join('\n').includes(PASTED));
   } finally {
     await removeTempDir(root);
   }

@@ -26,6 +26,8 @@ const DEFAULT_STARTUP_GRACE_MS = 120_000;
 
 interface LifecycleOptions {
   onIdleShutdown: () => void;
+  /** The first window of this run connected (Quality Q19: what may wait until someone is there). */
+  onFirstPresence?: () => void;
   log: Logger;
   /** Test seams; production reads the env / defaults. */
   graceMs?: number;
@@ -38,6 +40,7 @@ export class LifecycleController {
   #llog: Logger = () => undefined;
   readonly #startupGraceMs: number;
   readonly #onIdleShutdown: () => void;
+  readonly #onFirstPresence: (() => void) | undefined;
   readonly #log: Logger;
   #presenceCount = 0;
   #attachedCount = 0;
@@ -47,6 +50,7 @@ export class LifecycleController {
 
   constructor(opts: LifecycleOptions) {
     this.#onIdleShutdown = opts.onIdleShutdown;
+    this.#onFirstPresence = opts.onFirstPresence;
     this.#log = opts.log;
     this.#llog = scoped(opts.log, 'lifecycle');
     this.#graceMs = opts.graceMs ?? envMs('AI_SM_GRACE_MS', DEFAULT_GRACE_MS, opts.log);
@@ -72,10 +76,12 @@ export class LifecycleController {
   }
 
   presenceConnected(): void {
+    const first = !this.#everHadPresence;
     this.#everHadPresence = true;
     this.#presenceCount += 1;
     this.#transition('presence connected');
     this.#evaluate();
+    if (first) this.#onFirstPresence?.();
   }
 
   presenceDisconnected(): void {

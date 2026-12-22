@@ -9,7 +9,8 @@
  *     failure streak costs exactly ONE console line — otherwise a dead
  *     endpoint feeds itself forever;
  *   - a failed flush keeps only the NEWEST 200 entries, so a backend that is
- *     down for an hour cannot grow the tab's memory;
+ *     down for an hour cannot grow the tab's memory (which levels go first, and
+ *     what outlives the page: `ui-log-kept.test.ts`);
  *   - `error` does not wait for the 2 s window (a crashing page may not get
  *     another 2 s), while every other level batches;
  *   - a batch never exceeds the route's limits (50 entries / 64 KiB body,

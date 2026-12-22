@@ -107,7 +107,7 @@ namespace AiSessionManager
             }
             catch (Exception ex)
             {
-                Log("mascot overlay could not follow a display change (" + ex.GetType().Name
+                Log(Warn, "mascot overlay could not follow a display change (" + ex.GetType().Name
                     + "); non-fatal.");
             }
         }
@@ -123,7 +123,7 @@ namespace AiSessionManager
             Uri source;
             if (!Uri.TryCreate(e.Source, UriKind.Absolute, out source) || !IsMascotPage(source))
             {
-                Log("mascot message ignored: not from the mascot page on the launch origin.");
+                Log(Warn, "mascot message ignored: not from the mascot page on the launch origin.");
                 return;
             }
             // (b) Strings only.
@@ -134,12 +134,12 @@ namespace AiSessionManager
             }
             catch (Exception)
             {
-                Log("mascot message ignored: not a string.");
+                Log(Warn, "mascot message ignored: not a string.");
                 return;
             }
             if (text == null || text.Length > MaxMascotMessageLength)
             {
-                Log("mascot message ignored: empty, or over the length cap.");
+                Log(Warn, "mascot message ignored: empty, or over the length cap.");
                 return;
             }
             // (c) One of the two exact shapes, or nothing. Nothing from the
@@ -156,7 +156,7 @@ namespace AiSessionManager
                 HandleMascotOpen(m.Groups["session"].Value);
                 return;
             }
-            Log("mascot message ignored: not a well-formed mascot-count or mascot-open.");
+            Log(Warn, "mascot message ignored: not a well-formed mascot-count or mascot-open.");
         }
 
         private static void HandleMascotCount(Match m)
@@ -180,7 +180,7 @@ namespace AiSessionManager
                     || !TryParseFinite(r.Groups["w"].Value, out w)
                     || !TryParseFinite(r.Groups["h"].Value, out h))
                 {
-                    Log("mascot message ignored: a rect value is not a finite number.");
+                    Log(Warn, "mascot message ignored: a rect value is not a finite number.");
                     return;
                 }
                 // Clamped to the stage: a rect can never reach past the window.
@@ -238,7 +238,7 @@ namespace AiSessionManager
             }
             catch (Exception ex)
             {
-                Log("mascot overlay could not be updated (" + ex.GetType().Name + "); non-fatal.");
+                Log(Warn, "mascot overlay could not be updated (" + ex.GetType().Name + "); non-fatal.");
             }
         }
 
@@ -295,7 +295,7 @@ namespace AiSessionManager
             if (_foregroundHook == IntPtr.Zero)
             {
                 // The count messages still raise the window.
-                Log("mascot overlay: foreground changes cannot be watched; non-fatal.");
+                Log(Warn, "mascot overlay: foreground changes cannot be watched; non-fatal.");
             }
             System.Windows.Forms.Timer late = new System.Windows.Forms.Timer();
             late.Interval = OverlayLateRaiseMs;
@@ -356,7 +356,7 @@ namespace AiSessionManager
             }
             catch (Exception ex)
             {
-                Log("mascot overlay could not be raised (" + ex.GetType().Name + "); non-fatal.");
+                Log(Warn, "mascot overlay could not be raised (" + ex.GetType().Name + "); non-fatal.");
             }
         }
 
@@ -373,7 +373,7 @@ namespace AiSessionManager
             }
             catch (Exception ex)
             {
-                Log("mascot overlay could not be raised (" + ex.GetType().Name + "); non-fatal.");
+                Log(Warn, "mascot overlay could not be raised (" + ex.GetType().Name + "); non-fatal.");
             }
         }
 
@@ -401,7 +401,7 @@ namespace AiSessionManager
             IntPtr region = CreateRectRgn(0, 0, 0, 0);
             if (region == IntPtr.Zero)
             {
-                Log("mascot overlay: no region could be created; non-fatal.");
+                Log(Warn, "mascot overlay: no region could be created; non-fatal.");
                 return;
             }
             double[][] rects = _overlayRects;
@@ -427,7 +427,7 @@ namespace AiSessionManager
             if (SetWindowRgn(overlay.Handle, region, true) == 0)
             {
                 DeleteObject(region);
-                Log("mascot overlay: the window region was refused; non-fatal.");
+                Log(Warn, "mascot overlay: the window region was refused; non-fatal.");
             }
         }
 
@@ -473,7 +473,7 @@ namespace AiSessionManager
             }
             catch (Exception ex)
             {
-                Log("mascot overlay could not follow the app window (" + ex.GetType().Name
+                Log(Warn, "mascot overlay could not follow the app window (" + ex.GetType().Name
                     + "); non-fatal.");
             }
         }
@@ -489,7 +489,7 @@ namespace AiSessionManager
             }
             catch (Exception ex)
             {
-                Log("mascot overlay could not follow a DPI change (" + ex.GetType().Name
+                Log(Warn, "mascot overlay could not follow a DPI change (" + ex.GetType().Name
                     + "); non-fatal.");
             }
         }
@@ -517,12 +517,12 @@ namespace AiSessionManager
                 main.Activate();
                 if (!SetForegroundWindow(hwnd))
                 {
-                    Log("mascot-open: Windows kept another window in front (the app flashes in the taskbar instead).");
+                    Log(Warn, "mascot-open: Windows kept another window in front (the app flashes in the taskbar instead).");
                 }
             }
             catch (Exception ex)
             {
-                Log("mascot-open: the app window could not be brought forward ("
+                Log(Warn, "mascot-open: the app window could not be brought forward ("
                     + ex.GetType().Name + "); non-fatal.");
             }
             WebView2 mainView = _webView;
@@ -537,7 +537,7 @@ namespace AiSessionManager
             }
             catch (Exception ex)
             {
-                Log("mascot-open: focus-session could not be posted ("
+                Log(Warn, "mascot-open: focus-session could not be posted ("
                     + ex.GetType().Name + "); non-fatal.");
             }
         }
@@ -590,7 +590,7 @@ namespace AiSessionManager
                 }
                 catch (Exception ex)
                 {
-                    Log("mascot overlay: its input could not be detached (" + ex.GetType().Name
+                    Log(Warn, "mascot overlay: its input could not be detached (" + ex.GetType().Name
                         + "); non-fatal.");
                 }
             }
@@ -607,7 +607,7 @@ namespace AiSessionManager
             }
             catch (Exception ex)
             {
-                Log("mascot overlay: its window could not be closed (" + ex.GetType().Name
+                Log(Warn, "mascot overlay: its window could not be closed (" + ex.GetType().Name
                     + "); non-fatal.");
             }
         }

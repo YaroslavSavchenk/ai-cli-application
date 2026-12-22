@@ -68,7 +68,7 @@
 import { spawn } from 'node:child_process';
 import type { GithubRepo, GithubStatus } from '../shared/protocol.ts';
 import { assertLoopbackApiBase, DEFAULT_GITHUB_API_BASE, USER_AGENT } from './config.ts';
-import { scoped, type Logger } from './config-log.ts';
+import { errorClass, scoped, type Logger } from './config-log.ts';
 import {
   asRecord,
   filterRepos,
@@ -603,7 +603,7 @@ export class GithubConnection {
     const token = this.#token;
 
     // 3.-5. Destination rules, the GIT_ASKPASS clone, the leak check.
-    await cloneIntoDestination(this.#spawn, cloneUrl, dest, authUrl, token);
+    await cloneIntoDestination(this.#spawn, cloneUrl, dest, authUrl, token, this.#log);
   }
 
   /**
@@ -775,9 +775,13 @@ export class GithubConnection {
       if (res.ok) {
         const u = asRecord(await res.json());
         if (u !== undefined) login = readString(u, 'login');
+      } else {
+        this.#log('warn', `github account name not read (HTTP ${res.status}); connected without it`);
       }
-    } catch {
-      // Login is best-effort; connection succeeds regardless.
+    } catch (err) {
+      // Login is best-effort; connection succeeds regardless. Class only: the
+      // token is in this request.
+      this.#log('warn', `github account name not read (${errorClass(err)}); connected without it`);
     }
     if (gen !== this.#gen) return; // superseded during the await
 

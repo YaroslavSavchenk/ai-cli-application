@@ -58,6 +58,7 @@ import type { KeyedTool, SessionInfo } from '../../../shared/protocol.ts';
 import { isKeyedTool } from '../../../shared/protocol.ts';
 import * as api from '../api.ts';
 import { log } from '../log.ts';
+import { logCaught } from '../log-caught.ts';
 import * as st from '../state.ts';
 import { el, button, restoreFocus, trapTab } from './util.ts';
 import { TOOL_CARDS, sessionName, type ToolIconId } from './launch-args.ts';
@@ -876,7 +877,8 @@ export function initSettings(
         // an item off), and the panes hear nothing about a prefs read.
         deps.repaintStatus();
       })
-      .catch(() => {
+      .catch((err: unknown) => {
+        logCaught('settings: stored preferences', err);
         // Keep the in-memory config; nothing to say.
       });
     if (focusKey !== null) focusKeyField(focusKey);
