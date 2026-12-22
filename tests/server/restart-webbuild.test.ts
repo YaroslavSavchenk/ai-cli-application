@@ -136,6 +136,34 @@ test('web build: a good build is STAGED, then swapped in, and dist-next is gone 
   }
 });
 
+test('web build: vite runs into its own directory and past the project lock, so a build running beside it refuses nothing', async () => {
+  const fx = buildFixture();
+  const vite = fakeVite({ code: 0, write: (outDir: string) => writeBuild(outDir, '20260908-1200-newnew1') });
+  const calls: { cmd: string; args: string[] }[] = [];
+  try {
+    await buildFrontend({
+      repoRoot: fx.root,
+      webDistDir: fx.dist,
+      log: (level, message) => fx.lines.push(`[${level}] ${message}`),
+      spawnFn: (cmd, args) => {
+        calls.push({ cmd, args });
+        return vite(cmd, args);
+      },
+    });
+    assert.deepEqual(calls, [
+      {
+        cmd: process.execPath,
+        args: [
+          join(fx.root, 'node_modules', 'vite', 'bin', 'vite.js'),
+          'build', '--outDir', join(fx.root, 'web', 'dist-next'), '--emptyOutDir', '--bypass-lock',
+        ],
+      },
+    ]);
+  } finally {
+    rmSync(fx.root, { recursive: true, force: true });
+  }
+});
+
 test('web build: revertFrontend puts the OLD build back, so a post-swap refusal changes nothing', () => {
   // The window the swap opens: the standby can still be found dead between the
   // swap and the teardown, and that is a 422 — which the contract says leaves

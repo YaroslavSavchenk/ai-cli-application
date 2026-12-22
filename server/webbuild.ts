@@ -179,11 +179,19 @@ export async function buildFrontend(opts: WebBuildOptions): Promise<FrontendBuil
       // NEVER a shell: this node binary + an argv array, cwd = the repo root so
       // vite finds the ROOT config (the 2026-09-08 incident was a build run
       // from web/ without it, shipping a bare `__BUILD_ID__`).
-      const child = spawnFn(process.execPath, [viteBin, 'build', '--outDir', nextDir, '--emptyOutDir'], {
-        cwd: opts.repoRoot,
-        stdio: ['ignore', 'pipe', 'pipe'],
-        env: process.env,
-      });
+      // `--bypass-lock`: since 8.4 vite refuses a second build of one project
+      // while another runs, whatever its output directory. This one writes to
+      // its own `--outDir`, so a developer's build running at the same moment
+      // must not refuse a restart.
+      const child = spawnFn(
+        process.execPath,
+        [viteBin, 'build', '--outDir', nextDir, '--emptyOutDir', '--bypass-lock'],
+        {
+          cwd: opts.repoRoot,
+          stdio: ['ignore', 'pipe', 'pipe'],
+          env: process.env,
+        },
+      );
       opts.onSpawn?.(child);
       let settled = false;
       const finish = (result: { ok: true } | { ok: false; why: string }): void => {
