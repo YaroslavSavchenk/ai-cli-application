@@ -1,6 +1,6 @@
 # Plan: code quality first, then the app's speed
 
-Status: see the table below (updated 2026-11-24, Q16 + Q17 landed — nothing todo). Conventions: `.claude/plans/README.md`.
+Status: see the table below (updated 2026-12-22, Q18–Q21 added). Conventions: `.claude/plans/README.md`.
 
 | Part | What | State | Spec | Landed |
 | --- | --- | --- | --- | --- |
@@ -28,6 +28,10 @@ Status: see the table below (updated 2026-11-24, Q16 + Q17 landed — nothing to
 | Q15 | Dependencies: the open bumps (vite, source-map-js, `@types/*`), `.github/dependabot.yml` for npm and the pinned GitHub Actions | landed | — | 2026-11-23 |
 | Q16 | Out of memory inside WSL: every session process is the kernel's first choice (`oom_score_adj` 500), the backend and the pty-host the last | landed | — | 2026-11-24 |
 | Q17 | When WSL goes down: a notice that says what happened, one button that starts everything again, the sessions resumed in their panes | landed | `.claude/plans/quality/PLAN-Q17.md` | 2026-11-24 |
+| Q18 | Claude Code always on the latest version: checked at every start, installed by itself, a button when one comes out while the app is open | todo | `.claude/plans/quality/PLAN-Q18.md` | — |
+| Q19 | Unneeded data goes: old app versions (current + 1 previous stay), leftovers of removed features | todo | — | — |
+| Q20 | Every error is logged, in every part of the app, and found at once: the gaps closed, `problems.log`, byte counts per minute, timings of launcher and window | todo | — | — |
+| Q21 | The app opens faster: the launcher's 1 s waits out, then the window beside the backend start, measured | todo | — | — |
 
 ## Resume here
 
@@ -90,6 +94,19 @@ outside the app (done), and "doe 1, 2, 3, 4" — Q16 is point 3, Q17 point 4:
 "als de wsl crasht krijg je een melding met wat er gebeurd is en … restart
 de wsl met een knop", the button also resuming every session that was
 running. Decisions and defaults: `.claude/plans/quality/PLAN-Q17.md`.
+
+## Q18–Q21 (2026-12-22)
+
+The user, before v0.4.11 may go out: faster startup, unneeded data removed,
+better logging ("dat je meteen naar logs gaat kijken"), Claude Code always on
+the latest version. Measured the same day on the installed app (14 boots,
+`server.log`): the backend listens within 20 ms, the page is connected 0.75 to
+2.7 s after the backend started, and the health check that lets the launcher
+go on came at 0.28 to 1.22 s because it polls once a second. 748 of the 772 MB
+in the data dir is four app versions. 81 % of the log is the per-second byte
+count. The user's answers: Q18 as in its spec; keep the current version and
+one previous; byte counts once a minute, everything else stays logged, plus a
+small file with only warnings and errors and the launcher's and window's times.
 
 ## Fixed rules for every part
 
@@ -217,3 +234,41 @@ v1 storage / Legacy theme migrations, `?demo` out of the prod bundle.
   record, verdict at boot incl. the journal's OOM line, `/api/previous-exit`
   routes), P2 host `relaunch` message, P3 the offline panel, the notice and
   the auto-resume into the same panes.
+- **Q18** — spec `.claude/plans/quality/PLAN-Q18.md`: P1 server, P2 browser,
+  P3 documents.
+- **Q19** — installed app only, once per run, 60 s after the first window
+  connected, never during an update or a restart handoff. A version dir is
+  removed only when it is a real directory (no symlink) directly under
+  `app/`, its name has the version shape and it holds a valid `bundle.json`.
+  Kept: the running one, what `current` names, the pty-host's `appDir`, any dir
+  a live process still runs from, and the newest previous one. Also removed: `journal.json` and
+  `previous.json` in the data dir (a feature gone since 2026-09-06). One `info`
+  line per removal with the size. Every doubt keeps the files.
+- **Q20** — `problems.log` (0600, 1 MiB, one older generation) gets every
+  `warn` and `error` line besides `server.log`, the browser's included. The
+  byte counts of a session are one line per minute, and one at its end. A log
+  whose last line was cut off by a power-off (NUL bytes, no newline) starts on
+  a fresh line. The launcher writes its steps with durations to
+  `launcher.log` beside `host.log`, the host its window, WebView2 and
+  first-page times to `host.log`; no URL, token or path in either.
+  **Error gaps to close** (the user, 2026-12-22: errors must be logged
+  everywhere; found by reading the code the same day): (a) a backend that dies
+  before its logger or its `uncaughtException` handler exists, or in native
+  code, leaves nothing, because `launcher/start-backend.sh` sends stderr to
+  `/dev/null`: stderr goes to a small 0600 file, and the next start copies its
+  tail into `problems.log`; the handlers move to right after the logger.
+  (b) `Fail` in `launcher/launch.ps1` only shows a box: it is written to
+  `launcher.log` too. (c) The host logs `ProcessFailed` for the mascot overlay
+  but not for the APP window, drops a failed navigation silently
+  (`WebView_NavigationCompleted`), and has no handler for an unhandled UI
+  exception: all three get a line. (d) A page whose script never loads cannot
+  report anything: the page's own first inline check does. (e) The catch
+  blocks that hold only a comment (115 in `server/` and `web/src/`, plus the
+  `.catch(() => {})` calls) are read one by one: a failure the user would
+  notice, or that loses data, gets a line; an expected one stays quiet with
+  its reason. Each of (a) to (d) is proven by causing the failure, and nothing
+  secret reaches any of these files.
+- **Q21** — P1: `Wait-ForHealthy` polls about every 100 ms instead of every
+  second, the host-ready wait likewise; before and after from Q20's times, ten
+  dev launches each. P2 (the window opens while the backend still starts) only
+  after P1's numbers, with its own spec: it changes how the host gets its URL.
