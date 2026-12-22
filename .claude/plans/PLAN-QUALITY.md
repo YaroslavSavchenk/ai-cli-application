@@ -32,6 +32,7 @@ Status: see the table below (updated 2026-12-22, Q18–Q21 added). Conventions: 
 | Q19 | Unneeded data goes: old app versions (current + 1 previous stay), leftovers of removed features | landed | — | 2026-12-22 |
 | Q20 | Every error is logged, in every part of the app, and found at once: the gaps closed, `problems.log`, byte counts per minute, timings of launcher and window | landed | — | 2026-12-22 |
 | Q21 | The app opens faster: the launcher's 1 s waits out (P1: 2.8 → 1.9 s in DEV) | landed | — | 2026-12-22 |
+| Q22 | Nothing disappears from a terminal when the page reloads after a resize | todo | `.claude/plans/quality/PLAN-Q22.md` | — |
 
 ## Resume here
 
@@ -275,3 +276,5 @@ v1 storage / Legacy theme migrations, `?demo` out of the prod bundle.
   launches), 1883 and 1958 ms after (2 × 10). P2 (the window opens while the
   backend still starts) is not built: it would save at most ~300 ms to a
   usable page. Decide it on the installed app's `launcher.log`, with a spec.
+- **Q22** — spec `.claude/plans/quality/PLAN-Q22.md`: the replay carries the sizes its bytes
+  were written at. A protocol change, so not in the release that found it.

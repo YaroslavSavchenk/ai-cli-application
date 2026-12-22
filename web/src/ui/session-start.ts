@@ -86,7 +86,7 @@ export function cancelWaiting(): void {
 }
 
 const noteInput = (): void => {
-  inputAt = Date.now();
+  inputAt = performance.now();
 };
 
 function look(): void {
@@ -95,9 +95,9 @@ function look(): void {
   const state = claudeUpdate(st.state.claude).state;
   const { ms, asks } = runtimeAge();
   for (const w of [...waits]) {
-    const over = waitOver({ state, waitedMs: Date.now() - w.since, silentMs: ms, asks });
+    const over = waitOver({ state, waitedMs: performance.now() - w.since, silentMs: ms, asks });
     if (over === null) continue;
-    log.info(`start: the wait for Claude Code is over (${over}, ${state}) after ${Date.now() - w.since}ms`);
+    log.info(`start: the wait for Claude Code is over (${over}, ${state}) after ${Math.round(performance.now() - w.since)}ms`);
     w.end('start');
   }
 }
@@ -112,7 +112,7 @@ function wait(sessions: number): Promise<'start' | 'now' | 'cancel'> {
   return new Promise((resolve) => {
     const w: Wait = {
       sessions,
-      since: Date.now(),
+      since: performance.now(),
       end(how) {
         if (!waits.delete(w)) return;
         if (waits.size === 0) {
@@ -171,7 +171,7 @@ async function start<T>(
     let movedOn = false;
     if (claude !== false && (await mustWait()) && (claude === true || (await claude()))) {
       log.info(`start: waiting for Claude Code (${claudeUpdate(st.state.claude).state}), sessions=${sessions}`);
-      const since = Date.now();
+      const since = performance.now();
       const over = wait(sessions);
       opts.onWait?.();
       const how = await over;

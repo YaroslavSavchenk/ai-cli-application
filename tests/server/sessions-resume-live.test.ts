@@ -140,7 +140,15 @@ test('a non-claude command carrying the same --resume argv is never touched by t
     cols: 80,
     rows: 24,
   });
-  const recorded = await argv(before + 1);
+  // Not simply launch before + 1: under load a launch the previous test ended
+  // at once can still be recorded now. Only a fresh one carries an injected id.
+  const recorded = await waitUntil(async () => {
+    for (let n = before + 1; n <= (await launches()); n++) {
+      const lines = await argv(n);
+      if (lines.includes('--session-id')) return lines;
+    }
+    return undefined;
+  }, 'the fresh claude launch');
   const conversationId = recorded[recorded.indexOf('--session-id') + 1] as string;
   assert.match(conversationId, /^[0-9a-f-]{36}$/);
 

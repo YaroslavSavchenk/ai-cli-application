@@ -41,9 +41,10 @@
  *     control-character free, named `<uuid>.jsonl`, and its real directory
  *     sits inside the realpath of Claude Code's own projects root
  *     (DataPaths.claudeProjectsDir) — see subagentsDirFor();
- *   - and the tracked subagents directory is realpath'd again on EVERY poll
- *     and refused the same way, because readdir/stat follow every directory
- *     component and a symlink can be planted after tracking began;
+ *   - and the tracked subagents directory is opened on EVERY poll and refused
+ *     the same way by where the OPEN directory lies (holdDir,
+ *     server/agents-path.ts), because a symlink can be planted at any moment;
+ *     the listing, the stats and the reads all go through that open directory;
  *   - inside that directory only names matching `agent-<hex>.meta.json` /
  *     `agent-<hex>.jsonl` are looked at, and ONLY the hex capture group is
  *     ever joined into a path, so no `..`, no separator and no absolute path
@@ -71,20 +72,20 @@
  * server/agents-workflows.ts, a workflow run's liveness, and (2026-09-27)
  * server/agents-verdict.ts, the session verdict and STALE_MS; only this
  * module calls either. Q13 (2026-11-22) moved the main-transcript read
- * (readMain and its realpath guard) to server/agents-main.ts.
+ * (readMain and its folder guard) to server/agents-main.ts.
  */
 import {
   constants as fsConstants,
   fstatSync,
+  lstatSync,
   openSync,
   readSync,
   readdirSync,
   realpathSync,
-  statSync,
 } from 'node:fs';
 import { join } from 'node:path';
 import type { SessionAgent, SessionTurn } from '../shared/protocol.ts';
-import { closeQuietly, readSmallRegularFile } from './config.ts';
+import { closeQuietly } from './config.ts';
 import { describeError, oneLine, scoped, type Logger } from './config-log.ts';
 import { isUnder } from './fsbrowse.ts';
 import { clean, plainObject } from './sanitise.ts';
@@ -98,6 +99,7 @@ import {
   type AgentsReport,
 } from './agents-fold.ts';
 import { MAX_READ_PER_POLL, newTurnState, readMain, splitLines, type MainReadContext, type TurnState } from './agents-main.ts';
+import { holdDir, type HeldDir } from './agents-path.ts';
 import { STALE_MS, sessionTurn } from './agents-verdict.ts';
 import { checkWorkflows } from './agents-workflows.ts';
 
@@ -386,22 +388,33 @@ export class AgentsWatcher {
 
   /**
    * Refresh the tracked agents from the subagents directory, when it may be
-   * read. Returns that directory's real path as checked on THIS poll (C2's
+   * read. Returns where that directory lies as judged on THIS poll (C2's
    * workflow liveness looks under it), or null when it may not be read.
    */
   #pollAgents(id: string, session: TrackedSession, budget: { left: number }, realRoot: string | null): string | null {
     // THE BOUNDARY, RE-CHECKED EVERY TICK. subagentsDirFor() only realpath'd
     // the transcript's own directory; the `<uuid>` and `subagents` components
-    // were appended AFTER that, and readdirSync/statSync follow every
-    // directory component (O_NOFOLLOW protects the final file only). So a
-    // symlink at `<slug>/<uuid>` pointing anywhere would hand this watcher a
-    // directory outside Claude Code's tree — and its contents to every
-    // attached browser. Re-checked per tick rather than once at track(),
-    // because the symlink can be planted at any moment afterwards.
-    const dir = this.#realDirUnderRoot(id, session, realRoot);
+    // were appended AFTER that, and every lookup follows every directory
+    // component (O_NOFOLLOW protects the final file only). So a symlink at
+    // `<slug>/<uuid>` pointing anywhere would hand this watcher a directory
+    // outside Claude Code's tree — and its contents to every attached
+    // browser. Judged per tick on the directory that was OPENED, and read
+    // through that open directory, because the symlink can be planted at any
+    // moment — also between a check and the open that follows it.
+    const dir = this.#holdUnderRoot(id, session, realRoot);
     if (dir === null) return null;
-    const metas = this.#listMetas(dir);
-    if (metas === null) return dir; // Directory not created yet: normal, not an error.
+    try {
+      this.#refreshAgents(session, dir.at, budget);
+      return dir.real;
+    } finally {
+      closeQuietly(dir.fd);
+    }
+  }
+
+  /** Bring the tracked agents up to date with a subagents directory held open; `dir` is its HeldDir path. */
+  #refreshAgents(session: TrackedSession, dir: string, budget: { left: number }): void {
+    const metas = this.#listMetas(session, dir);
+    if (metas === null) return; // It could not be listed: the rows we have stand.
 
     // Newest meta files win when there are more agents than we will track.
     metas.sort((a, b) => b.mtimeMs - a.mtimeMs || (a.id < b.id ? -1 : 1));
@@ -443,11 +456,11 @@ export class AgentsWatcher {
       }
       this.#readTranscript(dir, agent, budget);
     }
-    return dir;
   }
 
   /**
-   * The real path of a tracked directory, or null when it may not be read.
+   * The tracked directory, held open, or null when it may not be read. The
+   * caller closes it.
    *
    * Two different nulls, and only one of them is worth a word: a directory
    * that is not there yet is the ORDINARY state (Claude Code creates it with
@@ -455,16 +468,13 @@ export class AgentsWatcher {
    * root is someone redirecting us and is logged. `realRoot` is the sweep's
    * realpath of the projects root (null: there is none).
    */
-  #realDirUnderRoot(id: string, session: TrackedSession, realRoot: string | null): string | null {
+  #holdUnderRoot(id: string, session: TrackedSession, realRoot: string | null): HeldDir | null {
     const dir = session.dir;
     if (realRoot === null) return null; // No projects root at all.
-    let real: string;
-    try {
-      real = realpathSync(dir);
-    } catch {
-      return null; // Not created yet, or gone.
-    }
-    if (!isUnder(real, realRoot)) {
+    const held = holdDir(dir);
+    if (held === null) return null; // Not created yet, or gone.
+    if (!isUnder(held.real, realRoot)) {
+      closeQuietly(held.fd);
       // Once per tracked directory, not once per poll (see refusalLogged).
       if (!session.refusalLogged) {
         session.refusalLogged = true;
@@ -476,15 +486,14 @@ export class AgentsWatcher {
       session.refusalLogged = false;
       this.#log('debug', `${id}: ${oneLine(dir)} now inside the projects root, reading it again`);
     }
-    return real;
+    return held;
   }
 
   /**
    * Every `agent-<hex>.meta.json` in the directory, with its mtime and size.
-   * null means the directory could not be listed — which is the ordinary state
-   * until Claude Code spawns the session's first subagent.
+   * null means the directory could not be listed.
    */
-  #listMetas(dir: string): { id: string; mtimeMs: number; size: number }[] | null {
+  #listMetas(session: TrackedSession, dir: string): { id: string; mtimeMs: number; size: number }[] | null {
     let names: string[];
     try {
       names = readdirSync(dir);
@@ -497,16 +506,18 @@ export class AgentsWatcher {
       const match = META_FILE.exec(name);
       if (match === null) continue; // Not a name we know: never joined into a path.
       if (++scanned > MAX_META_SCAN) {
-        this.#log('debug', `${oneLine(dir)}: more than ${MAX_META_SCAN} agent metas, rest ignored`);
+        this.#log('debug', `${oneLine(session.dir)}: more than ${MAX_META_SCAN} agent metas, rest ignored`);
         break;
       }
       let stat;
       try {
-        stat = statSync(join(dir, name));
+        stat = lstatSync(join(dir, name)); // Never followed: a link is dated by itself.
       } catch {
         continue; // Vanished between readdir and stat.
       }
-      if (!stat.isFile()) continue; // A directory or FIFO wearing the name.
+      // A directory or FIFO wearing the name. A symlink makes a row, and
+      // #readMeta refuses to open it: the row keeps its honest placeholder.
+      if (!stat.isFile() && !stat.isSymbolicLink()) continue;
       metas.push({ id: match[1] as string, mtimeMs: stat.mtimeMs, size: stat.size });
     }
     return metas;
@@ -514,17 +525,15 @@ export class AgentsWatcher {
 
   /** Read one meta file and take `agentType`/`description` from it. */
   #readMeta(dir: string, agent: TrackedAgent): void {
-    // The bounded, judged read of config.ts: a REGULAR file only, never a
-    // symlink, never a FIFO (this runs on the main thread), refused past the cap.
-    const read = readSmallRegularFile(join(dir, `agent-${agent.id}.meta.json`), MAX_META_BYTES);
-    const text = read.kind === 'text' ? read.text : undefined;
-    if (text === undefined) {
+    // One byte past the cap, so a file over it is refused, never truncated.
+    const read = this.#readAt(join(dir, `agent-${agent.id}.meta.json`), 0, MAX_META_BYTES + 1);
+    if (read === undefined || read.length > MAX_META_BYTES) {
       this.#log('debug', `agent ${agent.id}: meta unreadable, keeping ${JSON.stringify(agent.name)}`);
       return;
     }
     let parsed: unknown;
     try {
-      parsed = JSON.parse(text);
+      parsed = JSON.parse(read.toString('utf8'));
     } catch {
       this.#log('debug', `agent ${agent.id}: meta is not JSON, ignored`);
       return;
@@ -546,11 +555,11 @@ export class AgentsWatcher {
     const file = join(dir, `agent-${agent.id}.jsonl`);
     let stat;
     try {
-      stat = statSync(file);
+      stat = lstatSync(file);
     } catch {
       return; // No transcript yet (or gone): the meta alone still makes a row.
     }
-    if (!stat.isFile()) return;
+    if (!stat.isFile()) return; // A symlink or FIFO wearing the name says nothing.
 
     let state = agent.file;
     if (state === undefined) {
@@ -590,7 +599,7 @@ export class AgentsWatcher {
   /**
    * The report this session makes: the rows (B11 (d) list rule), the totals
    * over every tracked agent, and the session verdict (C2, #sessionTurn).
-   * `dir` is the subagents directory as realpath'd on this poll, or null.
+   * `dir` is where the subagents directory was judged to lie on this poll, or null.
    */
   #report(id: string, session: TrackedSession, dir: string | null): AgentsReport {
     const now = this.#now();
@@ -623,8 +632,8 @@ export class AgentsWatcher {
    * The session verdict (server/agents-verdict.ts, sessionTurn) for this poll:
    * the fold and when its turn was read starting (TurnState.workingSince),
    * plus two inputs from outside the transcript — the session's title stamp,
-   * and the workflow check against the subagents directory as realpath'd on
-   * this poll (null: no workflow can be looked at).
+   * and the workflow check against where the subagents directory was judged to
+   * lie on this poll (null: no workflow can be looked at).
    */
   #sessionTurn(
     id: string,

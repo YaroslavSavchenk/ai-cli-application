@@ -3,7 +3,7 @@
  * § The rule 3 and § Amendments): the boundary of the workflow liveness scan,
  * checkWorkflows. A run id is joined into a path only when it has the
  * measured shape (checked HERE, not only by the fold that found it); the run
- * directory's realpath must equal the joined path exactly (a symlink is
+ * directory, once open, must lie at the joined path exactly (a symlink is
  * refused, wherever it points); only a name of the `agent-<hex>.jsonl` shape
  * counts; a live run beats a refused one; the mtime edge is exclusive; a
  * run path that is a file, a FIFO or missing is quiet and never throws;
@@ -29,16 +29,15 @@
  * for as long as a dead workflow launch stays in the fold.
  *
  * NOT claimed here: the watcher calling this with the subagents directory it
- * realpath'd on the same poll, the refusal logged once, and the verdict it
+ * judged on the same poll, the refusal logged once, and the verdict it
  * feeds
  * (tests/server/agents-launch-watcher.test.ts, agents-launch-edges.test.ts);
- * the race of a symlink swapped in between the realpath and opendir (the
- * residual the module header accepts).
+ * a symlink swapped in WHILE a poll runs (tests/server/agents-swap.test.ts).
  */
 import { mock, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { Dir, lstatSync, realpathSync } from 'node:fs';
+import { Dir, lstatSync, readdirSync, realpathSync } from 'node:fs';
 import { mkdir, symlink, utimes, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { checkWorkflows } from '../../server/agents-workflows.ts';
@@ -49,6 +48,7 @@ import { NOW_S } from '../helpers/agents-fixture.ts';
 const RUN = 'wf_998cfcac-d41';
 const LIVE = 'wf_aaaaaaaa-aaa';
 const QUIET = 'wf_bbbbbbbb-bbb';
+const REFUSED = 'wf_eeeeeeee-eee';
 
 /** A fresh `agent-ab.jsonl` in `dir`, created with its parents. Returns the file. */
 async function freshAgent(dir: string): Promise<string> {
@@ -225,14 +225,16 @@ test('C2 workflows: every run directory opened is closed again — alive, quiet,
     const stale = await freshAgent(join(wf, QUIET));
     await utimes(stale, NOW_S - 3_600, NOW_S - 3_600);
     await freshAgent(join(wf, RUN));
-    const closed = (runId: string): number =>
-      closes.mock.calls.filter((c) => (c.this as Dir).path === join(wf, runId)).length;
+    // The scan reaches a run through its open fd, so a Dir carries no run
+    // name: one directory per call, and the descriptor count says the rest.
+    const openFds = (): number => readdirSync('/proc/self/fd').length;
+    const fdsBefore = openFds();
     const since = aMinuteAgo();
 
     assert.equal(checkWorkflows(sub, [LIVE], since), 'alive');
-    assert.equal(closed(LIVE), 1, 'closed after the early "alive" return');
+    assert.equal(closes.mock.callCount(), 1, 'closed after the early "alive" return');
     assert.equal(checkWorkflows(sub, [QUIET], since), 'quiet');
-    assert.equal(closed(QUIET), 1, 'closed after a full, quiet listing');
+    assert.equal(closes.mock.callCount(), 2, 'closed after a full, quiet listing');
 
     const eio = mock.method(Dir.prototype, 'readSync', () => {
       throw Object.assign(new Error('EIO: i/o error, readdir'), { code: 'EIO' });
@@ -242,7 +244,11 @@ test('C2 workflows: every run directory opened is closed again — alive, quiet,
     } finally {
       eio.mock.restore();
     }
-    assert.equal(closed(RUN), 1, 'closed after the listing threw');
+    assert.equal(closes.mock.callCount(), 3, 'closed after the listing threw');
+    await freshAgent(join(sub, 'elsewhere', REFUSED));
+    await symlink(join(sub, 'elsewhere', REFUSED), join(wf, REFUSED));
+    assert.equal(checkWorkflows(sub, [REFUSED], since), 'refused');
+    assert.equal(openFds(), fdsBefore, 'and no descriptor is left, a refused run included');
   } finally {
     closes.mock.restore();
     await removeTempDir(sub);
@@ -292,7 +298,7 @@ test('C2 workflows: ONE run with more names than the cap is read no further than
     await mkdir(run, { recursive: true });
     await junk(run, MAX_WORKFLOW_SCAN + 76);
     assert.equal(checkWorkflows(sub, ['wf_dddddddd-ddd'], Date.now() - 60_000), 'quiet');
-    const calls = reads.mock.calls.filter((c) => (c.this as Dir).path === run).length;
+    const calls = reads.mock.callCount();
     // The cap's entries, plus the one read after which the loop sees the budget spent.
     assert.equal(calls, MAX_WORKFLOW_SCAN + 1, `read ${calls} entries of ${MAX_WORKFLOW_SCAN + 76}`);
   } finally {

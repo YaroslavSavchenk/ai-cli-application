@@ -22,6 +22,13 @@ backwards. `dmesg | grep -i 'time jumped'` shows it
 evening). Anything that compares wall-clock timestamps taken seconds apart
 (`Date.now()`, file mtimes against `startedAt`) can invert.
 
+**2026-12-22:** the `frontend rebuilt` case is fixed (it compares with the build
+the process adopted), and so are the page's own timeouts. History order is not.
+That evening the clock stepped back 2.5 s every 30 s: the WSL kernel had taken
+a wrong TSC speed at boot and ran 8.4 % fast (`current_clocksource` = `tsc`),
+and the host kept putting it back. Measure it against Windows' clock over 20 s.
+Way out: the `hyperv_clocksource_tsc_page` clocksource, or `wsl --shutdown`.
+
 What to do with a lone red test of this kind: read the timestamps in the
 failure, check `dmesg`, re-run the file alone, then the suite once more. It is
 not a reason to weaken the assertion. A real fix would be monotonic ordering

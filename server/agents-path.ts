@@ -1,7 +1,9 @@
 /**
  * The security boundary of server/agents.ts: which transcript path may be
- * opened at all (subagentsDirFor) and the one pending-folder allowance
- * (pendingSlug) the watcher re-applies per poll.
+ * opened at all (subagentsDirFor), the one pending-folder allowance
+ * (pendingSlug) the watcher re-applies per poll, and how a directory is opened
+ * so that a swap of its path cannot redirect what is read in it (holdDir,
+ * 2026-12-22).
  *
  * Split from server/agents.ts (PLAN-RESTRUCTURE O8, 2026-09-23), moved
  * byte-exact; server/agents.ts re-exports subagentsDirFor. Sibling pieces:
@@ -10,8 +12,9 @@
  * verdict), server/agents-verdict.ts (the session verdict) and
  * server/agents-workflows.ts (a workflow run's liveness).
  */
-import { lstatSync, realpathSync } from 'node:fs';
+import { constants as fsConstants, lstatSync, openSync, readlinkSync, realpathSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, normalize, sep } from 'node:path';
+import { closeQuietly } from './config.ts';
 import { isUuid } from './conversation.ts';
 import { isUnder } from './fsbrowse.ts';
 import { CONTROL_CHAR } from './sanitise.ts';
@@ -42,9 +45,9 @@ import { CONTROL_CHAR } from './sanitise.ts';
  *
  * NOT THE WHOLE BOUNDARY. The `<uuid>` and `subagents` components are appended
  * to the real directory and are NOT resolved here (they usually do not exist
- * yet). AgentsWatcher re-checks the resolved directory on every poll, which is
- * also the only place that can: a symlink may be planted long after this
- * returned.
+ * yet). AgentsWatcher opens and judges the directory on every poll (holdDir),
+ * which is also the only place that can: a symlink may be planted long after
+ * this returned.
  */
 export function subagentsDirFor(transcript: string, projectsRoot: string): string | null {
   if (typeof transcript !== 'string' || transcript.length === 0 || transcript.length > 1024) {
@@ -121,4 +124,50 @@ export function pendingSlug(parent: string, realRoot: string): boolean {
   } catch {
     return false;
   }
+}
+
+/** A directory this poll holds open. The caller closes `fd`. */
+export interface HeldDir {
+  fd: number;
+  /** Where the open directory really lies, every symlink resolved: what a boundary check judges. */
+  real: string;
+  /**
+   * The path to look its entries up through. It starts at the OPEN directory,
+   * not at a name, so whatever its old path is replaced by plays no part.
+   */
+  at: string;
+}
+
+/**
+ * Open a directory FIRST and then say where the open one lies — the one way
+ * this watcher enters a directory (the transcript's folder, `subagents`, a
+ * workflow run). Resolving a path and opening it afterwards leaves a gap in
+ * which the folder can be replaced by a symlink; one poll then read through it
+ * (memory/BACKLOG.md § From the terminal check of 2026-12-22). Here there is
+ * no gap: `real` is asked of the open directory itself (`/proc/self/fd`), and
+ * every stat, listing and open under `at` starts at that same directory.
+ *
+ * Symlinks on the way in are followed on purpose: `real` then says where they
+ * led, and the CALLER refuses it. A file's own name is still opened
+ * O_NOFOLLOW by the caller. O_DIRECTORY refuses a FIFO before it is opened, so
+ * this never blocks. Null: not there, unreadable, no directory, or deleted
+ * since the open.
+ */
+export function holdDir(path: string): HeldDir | null {
+  let fd: number;
+  try {
+    fd = openSync(path, fsConstants.O_RDONLY | fsConstants.O_DIRECTORY | fsConstants.O_NONBLOCK);
+  } catch {
+    return null;
+  }
+  const at = `/proc/self/fd/${fd}`;
+  try {
+    const real = readlinkSync(at);
+    // The kernel's own suffix for a directory that no longer has a name.
+    if (!real.endsWith(' (deleted)')) return { fd, real, at };
+  } catch {
+    // No /proc: where it lies cannot be proved, so it is not read.
+  }
+  closeQuietly(fd);
+  return null;
 }

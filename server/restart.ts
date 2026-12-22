@@ -522,7 +522,7 @@ export class RestartController implements RestartRunner {
     if (!this.#deps.dependenciesReady()) {
       throw new RestartRefusal(
         REFUSED_DEPENDENCIES,
-        'node_modules is absent or older than package-lock.json',
+        'node_modules is absent, or is not what a newer package-lock.json describes',
       );
     }
     this.#log('info', 'preflight: dependencies ok');

@@ -23,7 +23,7 @@ import {
   type DataPaths,
 } from './config.ts';
 import { oneLine, type Logger } from './config-log.ts';
-import { createUpdateChecker } from './buildinfo.ts';
+import { createUpdateChecker, type WebBuildInfo } from './buildinfo.ts';
 import { createInstalledUpdateChecker, type BundleInfo } from './bundle.ts';
 import {
   CHECK_INTERVAL_MS,
@@ -48,8 +48,8 @@ interface UpdateWiring {
   bundle: BundleInfo | null;
   serverCommit: string | null;
   getStartedAt: () => string;
-  /** The bundle this process serves NOW (a standby adopts a new one at `go`). */
-  getWebAsset: () => string | null;
+  /** The web build this process adopted (a standby adopts a new one at `go`). */
+  getWebBuild: () => WebBuildInfo;
 }
 
 interface Updates {
@@ -143,7 +143,7 @@ export function createUpdateWiring(wiring: UpdateWiring): Updates {
         sharedDir: join(repoRoot, 'shared'),
         webDistDir,
         bootCommit: wiring.serverCommit,
-        bootAsset: wiring.getWebAsset,
+        adoptedBuild: wiring.getWebBuild,
         startedAt: getStartedAt,
       });
 

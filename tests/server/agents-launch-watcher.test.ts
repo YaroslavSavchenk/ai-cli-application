@@ -58,6 +58,7 @@ import {
   waitInfo,
   wired,
   workflowLaunch,
+  writeMeta,
   type Harness,
 } from '../helpers/agents-fixture.ts';
 
@@ -100,9 +101,14 @@ test('C2 watcher: an ended turn reads WORKING while the subagent it launched run
 test('C2 watcher: a STALE subagent row (no write for STALE_MS) does not keep it working; a fresh write does', async () => {
   const { w, clock } = await clocked();
   try {
-    await runningAgent(w, AGENT);
-    const stale = (Date.now() - STALE_MS - 5_000) / 1_000;
-    await utimes(join(w.dir, `agent-${AGENT}.jsonl`), stale, stale);
+    // Its last line is as old as the file, both on the test's clock. A line
+    // stamped by the wall clock ended "just now" (FINISH_GRACE_MS) whenever
+    // that clock stood at or before `clock.now`: in the same millisecond, or
+    // after a step back (memory/knowledge/wsl-clock-steps-backwards.md).
+    const staleMs = clock.now - STALE_MS - 5_000;
+    await writeMeta(w.dir, AGENT, { agentType: 'backend-pty', description: '' });
+    await appendLines(w.dir, AGENT, [userLine(new Date(staleMs).toISOString())]);
+    await utimes(join(w.dir, `agent-${AGENT}.jsonl`), staleMs / 1_000, staleMs / 1_000);
     await appendMain(w, [...agentLaunch(agoIso(clock.now, STALE_MS + 60_000), toolId(1), AGENT), REAL.endTurn]);
     startTracking(w);
     const first = await waitForReport(w.seen, (r) => r.turn !== undefined);

@@ -39,7 +39,7 @@ let ended = 0;
 /** Ask now and apply the answer. Rejects as the request does. */
 export async function readRuntime(): Promise<RuntimeStatusResponse> {
   const mine = ++asked;
-  askedAt = Date.now();
+  askedAt = performance.now();
   asksSinceAnswer++;
   let r: RuntimeStatusResponse;
   try {
@@ -47,7 +47,7 @@ export async function readRuntime(): Promise<RuntimeStatusResponse> {
   } finally {
     ended = Math.max(ended, mine);
   }
-  answeredAt = Date.now();
+  answeredAt = performance.now();
   asksSinceAnswer = 0;
   if (mine > applied) {
     applied = mine;
@@ -59,7 +59,7 @@ export async function readRuntime(): Promise<RuntimeStatusResponse> {
 
 /** How old the last answer is, and how many questions went out since. */
 export function runtimeAge(): { ms: number; asks: number } {
-  return { ms: Date.now() - answeredAt, asks: asksSinceAnswer };
+  return { ms: performance.now() - answeredAt, asks: asksSinceAnswer };
 }
 
 interface PollDeps {
@@ -82,7 +82,7 @@ export function initRuntimePoll(deps: PollDeps): () => void {
   };
   window.setInterval(() => {
     if (deps.blocked()) return;
-    const now = Date.now();
+    const now = performance.now();
     const installing = (): boolean => isBusyState(claudeUpdate(st.state.claude).state);
     if (installing() && isLost(now - answeredAt, asksSinceAnswer)) st.forgetClaude();
     const busy = deps.waiting() || installing();

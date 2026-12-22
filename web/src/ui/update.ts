@@ -719,7 +719,7 @@ export function initUpdate(modalHost: HTMLElement, waiting: () => number): { pil
     return {
       postUpdate: () => api.startUpdate(),
       status: () => api.updateStatus(),
-      now: () => Date.now(),
+      now: () => performance.now(),
       sleep: (ms) => new Promise<void>((resolve) => window.setTimeout(resolve, ms)),
       onPhase: (p, percent) => showProgress(p, percent),
     };
@@ -819,7 +819,7 @@ export function initUpdate(modalHost: HTMLElement, waiting: () => number): { pil
     const outcome = await runRestart({
       postRestart: () => api.restartBackend(endSessions),
       health: () => api.backendHealth(),
-      now: () => Date.now(),
+      now: () => performance.now(),
       sleep: (ms) => new Promise<void>((resolve) => window.setTimeout(resolve, ms)),
       onPhase: showProgress,
     });

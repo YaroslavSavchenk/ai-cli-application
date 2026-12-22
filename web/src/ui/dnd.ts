@@ -194,11 +194,15 @@ export function isDragging(): boolean {
  */
 export const CLICK_SWALLOW_MS = 80;
 
-/** The clock the swallow window is measured on. */
-let swallowClock: () => number = Date.now;
+/**
+ * The clock the swallow window is measured on. Monotonic: on the wall clock, a
+ * step back after a drag swallowed every click until it had caught up
+ * (2026-12-22).
+ */
+let swallowClock: () => number = () => performance.now();
 
 /**
- * Swap the clock the click swallow reads (default `Date.now`). A test seam:
+ * Swap the clock the click swallow reads (default `performance.now`). A test seam:
  * tests step a fake clock past the window instead of waiting it out in real
  * time, which raced the monotonic timer clock on a slow runner.
  */

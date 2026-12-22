@@ -24,7 +24,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { mkdir, rm, symlink, writeFile } from 'node:fs/promises';
-import { realpathSync } from 'node:fs';
+import { realpathSync, renameSync, symlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import type { ServerMessage, SessionAgent, SessionInfo } from '../../shared/protocol.ts';
 import { sameReport, type AgentsReport } from '../../server/agents.ts';
@@ -389,8 +389,12 @@ test('watcher: a PARENT directory swapped for a symlink out of the root is refus
     w.watcher.track('sess-1', w.dir);
     await waitForReport(w.seen, (r) => r.turn === 'working');
     await writeFile(join(outside, `${UUID}.jsonl`), `${REAL.endTurn}\n`, { mode: 0o600 });
-    await rm(join(w.root, '-slug'), { recursive: true, force: true });
-    await symlink(outside, join(w.root, '-slug'));
+    // Synchronous, so no poll lands between the two: a poll that finds the
+    // folder MISSING says 'waiting' and is right (B11 F1). With an awaited rm
+    // and symlink that happened in 1 of 100 runs and read as a leak. A swap
+    // INSIDE a poll: tests/server/agents-swap.test.ts.
+    renameSync(join(w.root, '-slug'), join(w.root, '-moved'));
+    symlinkSync(outside, join(w.root, '-slug'));
     // The verdict goes AWAY (refused), it never becomes the outside file's 'waiting'.
     const report = await waitForReport(w.seen, (r) => r.turn === undefined);
     assert.deepEqual(report, { agents: [], counts: { running: 0, finished: 0 } });

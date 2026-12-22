@@ -82,9 +82,10 @@ export interface RuntimeStatusResponse {
    */
   webBuild: string | null;
   /**
-   * Live "is the code on disk newer than this process" check, computed per
-   * request (added 2026-09-06). `available` is true when the server commit,
-   * the built frontend, or a server source file has moved past this run;
+   * Live "is the code on disk still what this process runs" check, computed
+   * per request (added 2026-09-06). `available` is true when the server
+   * commit, the built frontend, or a server source file is not the one this
+   * run started from;
    * `reason` is a SHORT human string for the log and the UI tooltip (e.g.
    * "frontend rebuilt"), null when nothing changed. Never a command, never a
    * path the UI would print raw.

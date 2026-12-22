@@ -282,7 +282,7 @@ export function installerCurrent(appDir: string): InstallerCurrent {
  * `bundle.json`. Anything the restart would refuse is not an update to offer.
  */
 export function createInstalledUpdateChecker(opts: InstalledUpdateOptions): () => UpdateCheckResult {
-  const now = opts.now ?? ((): number => Date.now());
+  const now = opts.now ?? ((): number => performance.now()); // Monotonic: a cache age, not a time.
   const cacheMs = opts.cacheMs ?? UPDATE_CHECK_CACHE_MS;
   let cachedAt = -Infinity;
   let cached: UpdateCheckResult = NO_UPDATE;

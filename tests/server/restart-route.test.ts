@@ -34,7 +34,7 @@ import {
   type RestartOutcome,
   type RestartRunner,
 } from '../../server/restart.ts';
-import { createUpdateChecker } from '../../server/buildinfo.ts';
+import { createUpdateChecker, readWebBuild } from '../../server/buildinfo.ts';
 import { createRequestHandler } from '../../server/api.ts';
 import { RESTART_BAD_BODY, RESTART_MAX_BYTES } from '../../server/api-app.ts';
 import { createLogger, createRefusalLimiter, scoped } from '../../server/config-log.ts';
@@ -527,16 +527,17 @@ test('GET /api/runtime: each of the three frontend update reasons reaches the wi
   ] as [string, (fx: ReturnType<typeof updateRepoFixture>) => void, string][]) {
     const fx = updateRepoFixture();
     try {
-      sabotage(fx);
+      const adopted = readWebBuild(fx.webDist);
       const checkUpdate = createUpdateChecker({
         repoRoot: fx.root,
         serverDir: join(fx.root, 'server'),
         sharedDir: join(fx.root, 'shared'),
         webDistDir: fx.webDist,
         bootCommit: null,
-        bootAsset: () => 'assets/index-AAAAAAAA.js',
+        adoptedBuild: () => adopted,
         startedAt: () => fx.startedAt,
       });
+      sabotage(fx);
       await withRuntimeRoute(checkUpdate, fx.startedAt, async (ctx) => {
         const res = await rawRequest(ctx.port, {
           path: '/api/runtime',
@@ -562,13 +563,14 @@ test('GET /api/runtime: an up-to-date checkout, and a backend with no checker at
   // unconditionally).
   const fx = updateRepoFixture();
   try {
+    const adopted = readWebBuild(fx.webDist);
     const checkUpdate = createUpdateChecker({
       repoRoot: fx.root,
       serverDir: join(fx.root, 'server'),
       sharedDir: join(fx.root, 'shared'),
       webDistDir: fx.webDist,
       bootCommit: null,
-      bootAsset: () => 'assets/index-AAAAAAAA.js',
+      adoptedBuild: () => adopted,
       startedAt: () => fx.startedAt,
     });
     await withRuntimeRoute(checkUpdate, fx.startedAt, async (ctx) => {

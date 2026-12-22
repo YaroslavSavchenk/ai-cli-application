@@ -478,7 +478,7 @@ test('a tree WITHOUT a bundle never yields `a new version is installed` — the 
       sharedDir: join(repoRoot, 'shared'),
       webDistDir: join(repoRoot, 'web', 'dist'),
       bootCommit: null,
-      bootAsset: () => null,
+      adoptedBuild: () => ({ asset: null, indexMtime: null, buildId: null }),
       startedAt: () => STARTED,
     });
     const result = check();

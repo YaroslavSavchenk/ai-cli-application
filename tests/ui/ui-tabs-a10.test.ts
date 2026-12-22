@@ -83,7 +83,7 @@ interface StateModule {
 interface TabsModule {
   initTabs(
     strip: unknown,
-    deps: { killSession(id: string): void; openLaunch(): void },
+    deps: { killSession(id: string): void; openLaunch(): void; focusPane(): void },
   ): { render(): void };
   tabLabel(v: View): string;
   tabMarkSig(m: { kind: 'folder' } | { kind: 'tool'; id: string } | { kind: 'file'; icon: { icon: string; kind: string } } | null): string;
@@ -107,6 +107,8 @@ const killed: string[] = [];
  */
 let killEffect: ((id: string) => void) | null = null;
 let launches = 0;
+/** How often the strip handed the keyboard to the focused pane. */
+let handed = 0;
 const tabs = T.initTabs(strip, {
   killSession(id) {
     killed.push(id);
@@ -114,6 +116,9 @@ const tabs = T.initTabs(strip, {
   },
   openLaunch() {
     launches += 1;
+  },
+  focusPane() {
+    handed += 1;
   },
 });
 
@@ -153,6 +158,7 @@ beforeEach(() => {
   killed.length = 0;
   killEffect = null;
   launches = 0;
+  handed = 0;
   strip.replaceChildren();
   // A fresh strip on every test: the render is signature-guarded on purpose.
   draw([]);
@@ -762,4 +768,20 @@ test('B12: the tab mark adds no text — the tab’s name reads exactly as befor
     chips().map((c) => (byClass(c, 'tab-label')[0] as FakeElement).textContent),
     [T.tabLabel(st.state.views[0] as View), T.tabLabel(st.state.views[1] as View), T.tabLabel(st.state.views[2] as View)],
   );
+});
+
+test('a click on the tab that is ALREADY active hands the keyboard to its pane; its × does not', () => {
+  st.setSessions([session('s1'), session('s2')]);
+  draw([
+    view({ id: 'a', slots: [{ kind: 'session', id: 's1' }] }),
+    view({ id: 'b', slots: [{ kind: 'session', id: 's2' }] }),
+  ]);
+  (byKey(strip, 'tab:a') as FakeElement).click();
+  assert.equal(handed, 1, 'nothing renders for the active tab, so the strip itself hands the keyboard over');
+  assert.equal(st.state.activeViewId, 'a');
+  (byKey(strip, 'tabx:a') as FakeElement).click();
+  assert.equal(handed, 1, 'arming the × keeps the keyboard on the ×');
+  (byKey(strip, 'tab:b') as FakeElement).click();
+  assert.equal(st.state.activeViewId, 'b');
+  assert.equal(handed, 1, 'another tab: the render that follows does it (ui/panes.ts applyFocus)');
 });

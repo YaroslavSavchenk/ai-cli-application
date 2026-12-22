@@ -157,7 +157,7 @@ export class MascotFeed {
     this.opts = opts;
     this.setT = opts.setTimeout ?? ((fn, ms) => setTimeout(fn, ms));
     this.clearT = opts.clearTimeout ?? ((h) => clearTimeout(h as never));
-    this.now = opts.now ?? (() => Date.now());
+    this.now = opts.now ?? (() => performance.now());
   }
 
   /** Poll now and every `POLL_MS` after. */

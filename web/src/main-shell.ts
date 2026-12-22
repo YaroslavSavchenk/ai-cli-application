@@ -224,7 +224,11 @@ export function buildShell(root: HTMLDivElement, prefs: UiPrefs | undefined, lay
   // The strip ends sessions and opens the launch dialog through injected
   // functions: importing either module from `ui/tabs.ts` would pull
   // @xterm/xterm into a module that has to stay drivable under `node --test`.
-  const tabs = initTabs(strip, { killSession, openLaunch: () => openLaunchDialog() });
+  const tabs = initTabs(strip, {
+    killSession,
+    openLaunch: () => openLaunchDialog(),
+    focusPane: requestTerminalFocus,
+  });
   // ONE overlay instance; A2 dropped the topbar `?` button and B6 dropped the
   // settings panel's link to it (that page draws the same table itself), so its
   // openers are the `?` key, Ctrl+Alt+/ and the statusline's Keyboard shortcuts
@@ -650,7 +654,7 @@ function nextEditorSlot(v: st.ViewState, from: number): number {
   let fatal = false;
   const recoverFromAuthLoss = createAuthLossRecovery({
     health: () => api.backendHealth(),
-    now: () => Date.now(),
+    now: () => performance.now(),
     sleep: (ms) => new Promise<void>((resolve) => window.setTimeout(resolve, ms)),
     setRestarting: (v) => st.setRestarting(v),
     showProbe: () => showReconnectTakeover(),
@@ -691,7 +695,7 @@ function nextEditorSlot(v: st.ViewState, from: number): number {
   // stopped, with the one `Restart` (Q17 P3, ui/offline-panel.ts).
   const offline = initOfflinePanel(modalHost, {
     blocked: () => fatal || isRestartConfirmOpen(),
-    now: () => Date.now(),
+    now: () => performance.now(),
   });
   const poll = (): void => {
     if (fatal || st.state.restarting) return;

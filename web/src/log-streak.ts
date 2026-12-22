@@ -31,7 +31,7 @@ export function pollFailed(key: string, route: string, what: string): boolean {
     return false;
   }
   end(key, 'then failed in another way');
-  streaks.set(key, { route, what, count: 1, since: Date.now() });
+  streaks.set(key, { route, what, count: 1, since: performance.now() });
   return true;
 }
 
@@ -46,7 +46,7 @@ function end(key: string, how: string): void {
   if (s === undefined) return;
   streaks.delete(key);
   if (s.count === 1) return;
-  const seconds = Math.round((Date.now() - s.since) / 1000);
+  const seconds = Math.round((performance.now() - s.since) / 1000);
   log.warn(`api ${s.route} failed ${s.count} times in ${seconds}s, ${how}: ${s.what}`);
 }
 

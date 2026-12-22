@@ -3,7 +3,7 @@
  * a poll that keeps failing the same way is one line when it starts and one
  * when it ends, so an outage does not push its own beginning out of the log.
  *
- * How: `fetch`, `localStorage`, the page events and `Date.now` are fakes; what
+ * How: `fetch`, `localStorage`, the page events and `performance.now` are fakes; what
  * is asserted is what the page delivers or keeps for the next page load.
  *
  * Why it matters: the review's probe, two warnings and then 300 failed session
@@ -24,7 +24,7 @@ const stored = new Map<string, string>();
 const pagehide: (() => void)[] = [];
 let lines: string[] = [];
 let clock = 1_000_000;
-mock.method(Date, 'now', () => clock);
+mock.method(performance, 'now', () => clock);
 
 const g = globalThis as Record<string, unknown>;
 g['window'] = { __AUTH__: 'T', addEventListener: (type: string, fn: () => void) => void (type === 'pagehide' && pagehide.push(fn)) };

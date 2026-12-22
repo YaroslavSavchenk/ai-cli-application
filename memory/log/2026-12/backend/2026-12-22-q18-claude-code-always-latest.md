@@ -43,6 +43,15 @@ Decision: [[q18-claude-code-always-latest]]. Spec
   (`journalctl`: "Clock change detected"): reds about timestamps here, none in
   CI. Measure wall clock against monotonic before blaming the code.
 
+## The known issues, before the release (same evening)
+
+- Keyboard back on a click on the active tab; page timeouts and the End-session
+  confirmation on the monotonic clock; `holdDir` in `server/agents-path.ts`
+  opens a folder before it judges where it lies; update reasons compare with
+  what the process started from; a newer `package-lock.json` with the same
+  content no longer refuses a restart.
+- Not in it: the replay after a resize (Q22) and the trust dialog's `Working`.
+
 ## Open
 
 - User: check in DEV, then on Windows after the release: an update with an idle

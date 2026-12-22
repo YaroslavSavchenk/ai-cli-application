@@ -14,10 +14,11 @@
  *     against isRunId() (`wf_` + hex groups — no `.`, no separator, nothing
  *     absolute) right here, before it is ever joined into a path;
  *   - the directory is built under the tracked `subagents` directory that the
- *     watcher realpath'd inside the projects root on THIS poll, and its own
- *     realpath must equal that path exactly — a symlink at `workflows` or at
- *     the run's own name (even one pointing inside the root) is refused, not
- *     followed;
+ *     watcher opened and judged inside the projects root on THIS poll, and it
+ *     is opened first and then asked where it lies (holdDir,
+ *     server/agents-path.ts), which must be that path exactly — a symlink at
+ *     `workflows` or at the run's own name (even one pointing inside the root)
+ *     is refused, and one swapped in later plays no part;
  *   - only names matching `agent-<hex>.jsonl` are looked at, and only the
  *     hex capture is joined into a path;
  *   - each is lstat'ed (never followed): a symlink or FIFO wearing the name is
@@ -26,10 +27,6 @@
  *   - at most MAX_WORKFLOW_SCAN directory entries are examined per call, over
  *     every run together, so a directory planted with a million names costs
  *     one poll a bounded amount of work. The first live file ends the scan.
- * Residual, as for B7's directories: a symlink swapped in between the
- * realpath check and opendir is followed for the listing; what leaks is one
- * bit (some `agent-<hex>.jsonl` there was written recently), and the turn it
- * feeds is a readout anyone who can write the transcript controls anyway.
  *
  * A topic of server/agents.ts in a file of its own from the start (C2,
  * 2026-09-26), so that module stays under CONTRIBUTING.md's 1 000 lines; it
@@ -38,9 +35,11 @@
  * server/agents-fold.ts (where the run id comes from) and
  * server/agents-path.ts (the transcript-path boundary).
  */
-import { lstatSync, opendirSync, realpathSync, type Dir } from 'node:fs';
+import { lstatSync, opendirSync, type Dir } from 'node:fs';
 import { join } from 'node:path';
 import { AGENT_HEX, isRunId } from './agents-fold.ts';
+import { holdDir } from './agents-path.ts';
+import { closeQuietly } from './config.ts';
 
 /**
  * Most directory entries one call examines, over all the runs it is given.
@@ -60,8 +59,8 @@ type WorkflowCheck = 'alive' | 'quiet' | 'refused';
  * is alive and at least one run's directory resolved somewhere else (the
  * caller logs that once); 'quiet' otherwise — also for a run id of the wrong
  * shape, a directory that is not there, or a scan that hit its cap.
- * `realSubagentsDir` must be the tracked directory as realpath'd inside the
- * projects root on this very poll. Never throws.
+ * `realSubagentsDir` must be where the tracked directory was found to lie,
+ * inside the projects root, on this very poll. Never throws.
  */
 export function checkWorkflows(realSubagentsDir: string, runIds: readonly string[], sinceMs: number): WorkflowCheck {
   const budget = { left: MAX_WORKFLOW_SCAN };
@@ -75,20 +74,24 @@ export function checkWorkflows(realSubagentsDir: string, runIds: readonly string
   return refused ? 'refused' : 'quiet';
 }
 
-/** One run's directory: the shape check, the realpath check, then the bounded scan. */
+/** One run's directory: the shape check, open it, judge where it lies, then the bounded scan. */
 function checkRun(realSubagentsDir: string, runId: string, sinceMs: number, budget: { left: number }): WorkflowCheck {
   if (!isRunId(runId)) return 'quiet';
   const runDir = join(realSubagentsDir, 'workflows', runId);
-  let real: string;
+  const held = holdDir(runDir);
+  if (held === null) return 'quiet'; // Not there (yet, or any more): no sign of life.
   try {
-    real = realpathSync(runDir);
-  } catch {
-    return 'quiet'; // Not there (yet, or any more): no sign of life.
+    return held.real === runDir ? scanRun(held.at, sinceMs, budget) : 'refused';
+  } finally {
+    closeQuietly(held.fd);
   }
-  if (real !== runDir) return 'refused';
+}
+
+/** The bounded scan of a run directory held open; `at` is its HeldDir path. */
+function scanRun(at: string, sinceMs: number, budget: { left: number }): WorkflowCheck {
   let dir: Dir;
   try {
-    dir = opendirSync(runDir);
+    dir = opendirSync(at);
   } catch {
     return 'quiet';
   }
@@ -99,7 +102,7 @@ function checkRun(realSubagentsDir: string, runId: string, sinceMs: number, budg
       if (id === undefined) continue; // Not a name we know: never joined into a path.
       let stat;
       try {
-        stat = lstatSync(join(runDir, `agent-${id}.jsonl`));
+        stat = lstatSync(join(at, `agent-${id}.jsonl`));
       } catch {
         continue; // Vanished between the listing and the lstat.
       }

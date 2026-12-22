@@ -69,13 +69,14 @@ export function armButton(
 /**
  * Armed-confirm state for lists that are re-rendered (rows are rebuilt on
  * every poll, so the armed flag lives outside the DOM, keyed by entity id).
+ * On the monotonic clock: a wall clock that steps back kept `sure?` armed.
  */
 export class ArmedSet {
   #until = new Map<string, number>();
 
   /** Returns true when the action should fire; false when it just armed. */
   trigger(id: string, rerender: () => void): boolean {
-    const now = Date.now();
+    const now = performance.now();
     const until = this.#until.get(id);
     if (until !== undefined && until > now) {
       this.#until.delete(id);
@@ -84,7 +85,7 @@ export class ArmedSet {
     this.#until.set(id, now + 3000);
     window.setTimeout(() => {
       const u = this.#until.get(id);
-      if (u !== undefined && u <= Date.now()) {
+      if (u !== undefined && u <= performance.now()) {
         this.#until.delete(id);
         rerender();
       }
@@ -95,7 +96,7 @@ export class ArmedSet {
 
   isArmed(id: string): boolean {
     const until = this.#until.get(id);
-    return until !== undefined && until > Date.now();
+    return until !== undefined && until > performance.now();
   }
 }
 

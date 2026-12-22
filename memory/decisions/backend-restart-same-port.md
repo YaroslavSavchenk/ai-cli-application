@@ -35,9 +35,10 @@ the app to notice newer code and offer the restart itself.
 
 - **"New version available" = code on disk newer than the running process.**
   Live check on authed `GET /api/runtime` (`update: { available, reason }`,
-  cached ≤ 5 s): git HEAD changed since boot, `web/dist` rebuilt after
-  `startedAt`, or any `server/*.ts|mjs` / `shared/*.ts` mtime past
-  `startedAt`. The UI polls it every 30 s while visible — never on the 3 s
+  cached ≤ 5 s): git HEAD changed since boot, `web/dist` not the
+  build this process adopted, or any `server/*.ts|mjs` / `shared/*.ts` file not
+  as it was at the start (until 2026-12-22 both were compared with `startedAt`,
+  and a clock step gave a false notice). The UI polls it every 30 s while visible — never on the 3 s
   session poll.
 - **Restart = same-port handoff to a fresh process.** `POST /api/restart`
   (authed like every route): the old process ends sessions exactly as

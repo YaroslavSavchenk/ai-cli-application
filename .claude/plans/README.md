@@ -115,3 +115,4 @@ Part specs, `quality/`:
 - `PLAN-Q6.md` — the Windows host cut into four `partial` files of at most 1 000 lines; the size guard measures `launcher/`
 - `PLAN-Q17.md` — when WSL goes down: a notice with the cause, one `Restart` button (host `relaunch`), the running sessions resumed in their panes
 - `PLAN-Q18.md` — Claude Code always on the latest version: checked at every start, installed by itself, a button when one comes out while the app is open
+- `PLAN-Q22.md` — nothing disappears from a terminal when the page reloads after a resize

@@ -1,9 +1,10 @@
 /**
  * `server/buildinfo.ts` createUpdateChecker + dependenciesInStep — the signal
- * behind the UI's "New version available" notice ("is the code on disk newer
- * than this process?"): a new commit, a rebuilt or missing frontend build, an
+ * behind the UI's "New version available" notice ("is the code on disk still
+ * what this process runs?"): a new commit, a rebuilt or missing frontend build, an
  * edited server/shared file, a newer frontend source, a pulled
- * package-lock.json.
+ * package-lock.json. What is compared is what this process SAW on disk, never
+ * its start time, so a wall clock that steps back changes nothing.
  *
  * How: in-process calls on temp fixtures (`tests/helpers/buildinfo-fixture.ts`)
  * with an injected clock — no repo, no real mtimes, no sleeping, no `git`
@@ -14,7 +15,8 @@
  * may EVER flip it (otherwise the notice becomes noise and gets ignored).
  *
  * NOT claimed here: reading `.git/HEAD` and web/dist identity —
- * `tests/server/buildinfo.test.ts`; the UI notice itself.
+ * `tests/server/buildinfo.test.ts`; WHICH lockfile contents count as the same
+ * — `tests/server/buildinfo-dependencies.test.ts`; the UI notice itself.
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -29,6 +31,7 @@ import {
   UPDATE_FRONTEND_REBUILT,
   UPDATE_FRONTEND_SOURCE_CHANGED,
   UPDATE_SERVER_FILES_EDITED,
+  readWebBuild,
 } from '../../server/buildinfo.ts';
 import { IS_ROOT, makeTempDirSync } from '../helpers/helpers.ts';
 import { HASH, SHORT, gitFile, withFixture } from '../helpers/buildinfo-fixture.ts';
@@ -76,10 +79,15 @@ function repoFixture(root: string): void {
   writeFileSync(join(root, 'web', 'dist', 'build-id.json'), '{"id":"20260908-1200-aaaaaaa"}\n');
 }
 
-/** Everything in the fixture is OLDER than this run: the honest starting point. */
+/**
+ * When this run says it started. Only `''` (not listening yet) matters to the
+ * checker; the fixture's files are dated around it so a rule that went back to
+ * comparing with it would be caught.
+ */
 const STARTED_MS = Date.UTC(2026, 8, 6, 12, 0, 0);
 const STARTED_AT = new Date(STARTED_MS).toISOString();
 
+/** The checker as the boot builds it: what lies on disk at THIS call is what the process runs. */
 function checker(
   root: string,
   over: {
@@ -89,15 +97,16 @@ function checker(
     maxScanEntries?: number;
   } = {},
 ): () => { available: boolean; reason: string | null } {
+  const adopted = readWebBuild(join(root, 'web', 'dist'));
   return createUpdateChecker({
     repoRoot: root,
     serverDir: join(root, 'server'),
     sharedDir: join(root, 'shared'),
     webDistDir: join(root, 'web', 'dist'),
     bootCommit: SHORT,
-    // A GETTER: a standby child re-reads which bundle it serves at `go`, so the
+    // A GETTER: a standby child re-reads which build it serves at `go`, so the
     // checker must ask rather than remember (server/index.ts adoptWebBuild).
-    bootAsset: () => (over.bootAsset === undefined ? 'assets/index-AAAAAAAA.js' : over.bootAsset),
+    adoptedBuild: () => (over.bootAsset === undefined ? adopted : { ...adopted, asset: over.bootAsset }),
     startedAt: over.startedAt ?? ((): string => STARTED_AT),
     ...(over.now !== undefined ? { now: over.now } : {}),
     ...(over.maxScanEntries !== undefined ? { maxScanEntries: over.maxScanEntries } : {}),
@@ -171,8 +180,9 @@ test('update check: web/dist rebuilt after startedAt reads `frontend rebuilt`', 
   await withFixture((root) => {
     repoFixture(root);
     ageFixture(root);
+    const check = checker(root);
     touchAfterStart(join(root, 'web', 'dist', 'index.html'));
-    assert.deepEqual(checker(root)(), { available: true, reason: UPDATE_FRONTEND_REBUILT });
+    assert.deepEqual(check(), { available: true, reason: UPDATE_FRONTEND_REBUILT });
   });
 });
 
@@ -188,6 +198,52 @@ test('update check: a different entry bundle is a rebuild even with untouched mt
   });
 });
 
+test('update check: a clock that stepped back over the start is not an update — a build and sources dated AFTER startedAt are what this process adopted', async () => {
+  // Right after a restart: the preflight finished the build, the wall clock
+  // stepped back, the new process took its start time (seen 2026-12-22).
+  await withFixture((root) => {
+    repoFixture(root);
+    ageFixture(root);
+    touchAfterStart(join(root, 'server', 'index.ts'), 1_000);
+    touchAfterStart(join(root, 'shared', 'protocol.ts'), 1_000);
+    touchAfterStart(join(root, 'web', 'dist', 'index.html'), 2_000);
+    touchAfterStart(join(root, 'web', 'dist', 'build-id.json'), 2_500);
+    assert.deepEqual(checker(root)(), { available: false, reason: null });
+  });
+});
+
+test('update check: a change dated BEFORE startedAt is still a change — the same step back hides nothing', async () => {
+  for (const [rel, reason] of [
+    [['web', 'dist', 'index.html'], UPDATE_FRONTEND_REBUILT],
+    [['server', 'index.ts'], UPDATE_SERVER_FILES_EDITED],
+    [['server', 'statusline.mjs'], UPDATE_SERVER_FILES_EDITED],
+  ] as [string[], string][]) {
+    await withFixture((root) => {
+      repoFixture(root);
+      ageFixture(root);
+      const check = checker(root);
+      touchAfterStart(join(root, ...rel), -90_000); // Older than the file it replaces, even.
+      assert.deepEqual(check(), { available: true, reason }, rel.join('/'));
+    });
+  }
+});
+
+test('update check: a new build id alone is a rebuild, and a server file added since the start counts as edited', async () => {
+  await withFixture((root) => {
+    repoFixture(root);
+    ageFixture(root);
+    const old = new Date(STARTED_MS - 30_000);
+    const check = checker(root);
+    const added = checker(root);
+    writeFileSync(join(root, 'server', 'extra.ts'), 'new\n');
+    utimesSync(join(root, 'server', 'extra.ts'), old, old);
+    assert.deepEqual(added(), { available: true, reason: UPDATE_SERVER_FILES_EDITED });
+    writeFileSync(join(root, 'web', 'dist', 'build-id.json'), '{"id":"20260908-1201-bbbbbbb"}\n');
+    utimesSync(join(root, 'web', 'dist', 'build-id.json'), old, old);
+    assert.deepEqual(check(), { available: true, reason: UPDATE_FRONTEND_REBUILT });
+  });
+});
+
 test('update check: an edited server/*.ts or server/*.mjs reads `server files edited`', async () => {
   for (const rel of [
     ['server', 'index.ts'],
@@ -196,9 +252,10 @@ test('update check: an edited server/*.ts or server/*.mjs reads `server files ed
     await withFixture((root) => {
       repoFixture(root);
       ageFixture(root);
+      const check = checker(root);
       touchAfterStart(join(root, ...rel));
       assert.deepEqual(
-        checker(root)(),
+        check(),
         { available: true, reason: UPDATE_SERVER_FILES_EDITED },
         `${rel.join('/')} must count as running-code change`,
       );
@@ -210,8 +267,9 @@ test('update check: a non-code file in server/ is NOT a new version', async () =
   await withFixture((root) => {
     repoFixture(root);
     ageFixture(root);
+    const check = checker(root);
     touchAfterStart(join(root, 'server', 'README.txt'));
-    assert.deepEqual(checker(root)(), { available: false, reason: null });
+    assert.deepEqual(check(), { available: false, reason: null });
   });
 });
 
@@ -219,8 +277,9 @@ test('update check: before listen (startedAt is empty) nothing is ever reported'
   await withFixture((root) => {
     repoFixture(root);
     ageFixture(root);
+    const check = checker(root, { startedAt: () => '' });
     touchAfterStart(join(root, 'server', 'index.ts'));
-    assert.deepEqual(checker(root, { startedAt: () => '' })(), { available: false, reason: null });
+    assert.deepEqual(check(), { available: false, reason: null });
   });
 });
 
@@ -353,11 +412,12 @@ test('update check: a pulled package-lock.json reads `dependencies changed` — 
     ageFixture(root);
     // Everything else is ALSO stale: precedence must still pick the one the
     // user has to act on first (npm install), not one of the others.
+    const check = checker(root);
     touchAfterStart(join(root, 'package-lock.json'));
     touchAfterStart(join(root, 'web', 'src', 'main.ts'));
     touchAfterStart(join(root, 'server', 'index.ts'));
     gitFile(root, 'HEAD', `${OTHER_HASH}\n`);
-    assert.deepEqual(checker(root)(), { available: true, reason: UPDATE_DEPENDENCIES_CHANGED });
+    assert.deepEqual(check(), { available: true, reason: UPDATE_DEPENDENCIES_CHANGED });
   });
 });
 
@@ -427,10 +487,11 @@ test('update check: a shared/*.ts edit the build already includes reads `server 
   await withFixture((root) => {
     repoFixture(root);
     ageFixture(root);
+    const check = checker(root);
     touchAfterStart(join(root, 'shared', 'protocol.ts'), 60_000);
     // The frontend was rebuilt AFTER that edit, so only the server is behind.
     touchAfterStart(join(root, 'web', 'dist', 'build-id.json'), 120_000);
-    assert.deepEqual(checker(root)(), { available: true, reason: UPDATE_SERVER_FILES_EDITED });
+    assert.deepEqual(check(), { available: true, reason: UPDATE_SERVER_FILES_EDITED });
   });
 });
 

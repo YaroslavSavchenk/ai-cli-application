@@ -18,10 +18,11 @@ What happens, in order. Nothing is torn down until a replacement has been
 proven, so a restart that cannot succeed leaves the running backend exactly as
 it was — same process, same sessions, same screens:
 
-1. **dependencies** — if `node_modules` is missing or older than
-   `package-lock.json`, the restart is refused and asks you to install them
-   yourself (never automatically: `node-pty` is a native module and an install
-   runs lifecycle scripts);
+1. **dependencies** — if `node_modules` is missing, or `package-lock.json` is
+   newer and names other packages than npm installed, the restart is refused
+   and asks you to install them yourself (never automatically: `node-pty` is a
+   native module and an install runs lifecycle scripts). A branch switch that
+   only rewrites the file is not a difference;
 2. **the frontend is rebuilt** into `web/dist-next` with the project's own
    vite and verified (`index.html`, the entry bundle, `build-id.json`). It is
    only staged there — the old build keeps being served — so a failed build is

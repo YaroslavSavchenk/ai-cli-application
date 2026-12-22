@@ -30,9 +30,9 @@
  * The two are not the same question and never merge: one is about sessions
  * being ended, the other about typing being dropped.
  *
- * `killSession` and `openLaunch` are INJECTED by main.ts rather than imported:
- * both live behind modules that pull in @xterm/xterm, and this strip has to
- * stay drivable under `node --test`.
+ * `killSession`, `openLaunch` and `focusPane` are INJECTED by main-shell.ts
+ * rather than imported: they live behind modules that pull in @xterm/xterm, and
+ * this strip has to stay drivable under `node --test`.
  */
 import * as st from '../state.ts';
 import { el, button, ArmedSet } from './util.ts';
@@ -54,6 +54,8 @@ interface TabDeps {
   killSession(id: string): Promise<void> | void;
   /** Open the New session dialog (ui/launch.ts). */
   openLaunch(): void;
+  /** Give the keyboard to the focused pane (ui/panes.ts `requestTerminalFocus`). */
+  focusPane(): void;
 }
 
 /**
@@ -182,7 +184,14 @@ export function initTabs(strip: HTMLElement, deps: TabDeps): { render(): void } 
       );
       wrap.dataset.viewId = v.id;
 
-      const sel = button('tab-sel', '', () => st.setActiveView(v.id));
+      const sel = button('tab-sel', '', () => {
+        // A click on ANOTHER tab hands the keyboard to its pane through the
+        // render that follows. On the active tab nothing changes and nothing
+        // renders, so the keyboard stayed on this button and typing went
+        // nowhere (2026-12-22): hand it over here.
+        if (v.id === st.state.activeViewId) deps.focusPane();
+        else st.setActiveView(v.id);
+      });
       sel.setAttribute('data-k', `tab:${v.id}`);
       sel.title = home
         ? `Go to the Home tab (ctrl+alt+${i + 1}).`

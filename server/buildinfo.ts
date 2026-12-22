@@ -15,6 +15,8 @@
 import { lstatSync, readFileSync, readdirSync, statSync, type Dirent } from 'node:fs';
 import { join } from 'node:path';
 import { FULL_HASH } from '../shared/protocol.ts';
+import { readSmallRegularFile } from './config.ts';
+import { plainObject } from './sanitise.ts';
 
 /** Short git hash length, matching `git rev-parse --short`'s default here. */
 const SHORT_HASH_LEN = 7;
@@ -132,9 +134,11 @@ export function readWebBuild(webDistDir: string): WebBuildInfo {
  * Is `node_modules` in step with `package-lock.json`?
  *
  * npm stamps `node_modules/.package-lock.json` at the end of every install, so
- * a lockfile NEWER than that stamp means the tree on disk is not what the
- * lockfile describes — the usual `git pull` case. Missing node_modules is the
- * same answer.
+ * a lockfile NEWER than that stamp usually means the tree on disk is not what
+ * the lockfile describes — the `git pull` case. Not always: a branch switch
+ * rewrites the file with the same contents. So a newer lockfile is compared
+ * with what npm says it installed (sameLockedPackages), and only a real
+ * difference is out of step. Missing node_modules is the same answer.
  *
  * This gates the restart (server/restart.ts REFUSES rather than installing:
  * node-pty is a native module and `npm install` runs lifecycle scripts, which
@@ -151,7 +155,58 @@ export function dependenciesInStep(repoRoot: string): boolean {
   // packaged node_modules) is no signal at all — comparing against 0 would put
   // the restart in a refusal the user cannot clear by installing anything.
   if (stampMs === 0) return true;
-  return mtimeMsOf(join(repoRoot, 'package-lock.json')) <= stampMs;
+  const lockFile = join(repoRoot, 'package-lock.json');
+  if (mtimeMsOf(lockFile) <= stampMs) return true;
+  return sameLockedPackages(lockFile, join(repoRoot, 'node_modules', '.package-lock.json'));
+}
+
+/** Cap on either lockfile (this repo's is ~45 KB): a larger one is not read and counts as different. */
+const MAX_LOCK_BYTES = 4 * 1024 * 1024;
+
+/** The `packages` map of a lockfile (npm >= 7), or undefined when it cannot be read as one. */
+function lockedPackages(file: string): Record<string, unknown> | undefined {
+  const read = readSmallRegularFile(file, MAX_LOCK_BYTES);
+  if (read.kind !== 'text') return undefined;
+  try {
+    return plainObject(plainObject(JSON.parse(read.text))?.['packages']);
+  } catch {
+    return undefined;
+  }
+}
+
+/** npm's `os` / `cpu` rule: a list of allowed names, or of `!name`s that are not. No list = everywhere. */
+function allowsHere(list: unknown, here: string): boolean {
+  if (!Array.isArray(list)) return true;
+  if (list.includes(`!${here}`)) return false;
+  return list.includes(here) || list.every((name) => typeof name === 'string' && name.startsWith('!'));
+}
+
+/**
+ * Does npm's own record of what it installed name the same packages, at the
+ * same places and versions, as the lockfile? `version`, `resolved` and
+ * `integrity` are what a package IS; the flags beside them (`dev`, `license`)
+ * change nothing on disk. A package only the lockfile names is fine in one
+ * case: an OPTIONAL one for another system, which npm never installs here.
+ * One only the record names is a difference too: a leftover nested copy
+ * shadows the version the lockfile picked. Unreadable = not the same.
+ */
+function sameLockedPackages(lockFile: string, installedFile: string): boolean {
+  const locked = lockedPackages(lockFile);
+  const installed = lockedPackages(installedFile);
+  if (locked === undefined || installed === undefined) return false;
+  for (const path of new Set([...Object.keys(locked), ...Object.keys(installed)])) {
+    if (path === '') continue; // The project itself: only the lockfile lists it.
+    const want = plainObject(locked[path]);
+    if (want === undefined) return false;
+    const have = plainObject(installed[path]);
+    if (have === undefined) {
+      const elsewhere = !allowsHere(want['os'], process.platform) || !allowsHere(want['cpu'], process.arch);
+      if (want['optional'] === true && elsewhere) continue;
+      return false;
+    }
+    if (['version', 'resolved', 'integrity', 'link'].some((key) => want[key] !== have[key])) return false;
+  }
+  return true;
 }
 
 // ---------------------------------------------------------------------------
@@ -166,6 +221,13 @@ export function dependenciesInStep(repoRoot: string): boolean {
 // `.git/HEAD` read, cached for a few seconds — and it NEVER throws: an
 // unreadable file, a missing web/dist or a missing .git each mean "no signal",
 // never a false alarm and never a failed request.
+//
+// WHAT IS COMPARED (2026-12-22): the files on disk now against the files this
+// process SAW — the web build it adopted, the server sources at its start —
+// never a file's mtime against this process's start TIME. The WSL clock steps
+// back a few seconds now and then (memory/knowledge/wsl-clock-steps-backwards.md),
+// and a build finished just before the start then looked newer than it: a
+// false `New version available` right after a restart.
 
 /** GET /api/runtime's `update` field. Mirrors UpdateStatus in shared/protocol.ts. */
 export interface UpdateCheckResult {
@@ -186,14 +248,14 @@ interface UpdateCheckOptions {
   /** Commit this process booted with (may be null: unknown at boot). */
   bootCommit: string | null;
   /**
-   * Entry bundle this process is SERVING (may be null: web/dist absent).
+   * The web build this process adopted (nulls: web/dist was absent).
    *
    * A getter, not a value: a standby child reads its web build at `go`, after
    * the parent's preflight swapped a freshly built `web/dist` into place, so a
    * value captured at module load would be the OLD bundle and would light the
    * update pill on a backend that had just been restarted.
    */
-  bootAsset: () => string | null;
+  adoptedBuild: () => WebBuildInfo;
   /** ISO startedAt of this process; '' before listen (then: no signal). */
   startedAt: () => string;
   /** Clock + cache seams. */
@@ -216,24 +278,32 @@ export const UPDATE_CHECK_CACHE_MS = 5_000;
 
 const NO_UPDATE: UpdateCheckResult = { available: false, reason: null };
 
-/** Newest mtime (ms) among `dir`'s entries matching `pattern`; 0 when none. */
-function maxMtimeMs(dir: string, pattern: RegExp): number {
-  let newest = 0;
+/** mtime (ms) and size of each of `dir`'s entries matching `pattern`, by path; empty when it cannot be read. */
+function fileStamps(dir: string, pattern: RegExp): Map<string, { ms: number; size: number }> {
+  const stamps = new Map<string, { ms: number; size: number }>();
   let names: string[];
   try {
     names = readdirSync(dir);
   } catch {
-    return 0; // Directory gone — no signal, never a throw.
+    return stamps; // Directory gone — no signal, never a throw.
   }
   for (const name of names) {
     if (!pattern.test(name)) continue;
+    const path = join(dir, name);
     try {
-      const ms = statSync(join(dir, name)).mtimeMs;
-      if (ms > newest) newest = ms;
+      const { mtimeMs, size } = statSync(path);
+      stamps.set(path, { ms: mtimeMs, size });
     } catch {
       // Vanished between readdir and stat — skip it.
     }
   }
+  return stamps;
+}
+
+/** Newest mtime (ms) among `dir`'s entries matching `pattern`; 0 when none. */
+function maxMtimeMs(dir: string, pattern: RegExp): number {
+  let newest = 0;
+  for (const { ms } of fileStamps(dir, pattern).values()) if (ms > newest) newest = ms;
   return newest;
 }
 
@@ -295,15 +365,15 @@ function maxMtimeMsDeep(dir: string, budget = { left: MAX_SCAN_ENTRIES }): numbe
 
 // The update reasons, as CONSTANTS: each one lands in server.log and the UI
 // maps it to a sentence, so the exact strings are part of the contract.
-/** node_modules is absent or older than package-lock.json (a pull, no install). */
+/** node_modules is absent or not what a newer package-lock.json describes (a pull, no install). */
 export const UPDATE_DEPENDENCIES_CHANGED = 'dependencies changed';
 /** web/dist has no index.html, no entry bundle, or no build-id.json. */
 export const UPDATE_FRONTEND_BUILD_MISSING = 'frontend build missing';
-/** web/dist was rebuilt after this process started. */
+/** web/dist is not the build this process adopted. */
 export const UPDATE_FRONTEND_REBUILT = 'frontend rebuilt';
 /** A frontend source file is newer than the build being served. */
 export const UPDATE_FRONTEND_SOURCE_CHANGED = 'frontend source changed';
-/** A server/ or shared/ source file is newer than this run. */
+/** A server/ or shared/ source file is not the one this process started from. */
 export const UPDATE_SERVER_FILES_EDITED = 'server files edited';
 
 /**
@@ -311,30 +381,44 @@ export const UPDATE_SERVER_FILES_EDITED = 'server files edited';
  *
  * available = true when ANY of these holds, in this ORDER of precedence (the
  * first match wins, because the first one is what the user has to act on):
- *   1. `dependencies changed` — node_modules is absent or behind
- *      package-lock.json; a restart REFUSES until `npm install` has run;
+ *   1. `dependencies changed` — node_modules is absent or not what
+ *      package-lock.json describes; a restart REFUSES until `npm install` has run;
  *   2. `server code changed (<a> → <b>)` — a different checked-out commit;
  *   3. `frontend build missing` — web/dist has no index.html / no entry bundle
  *      / no build-id.json, so there is nothing complete to serve;
- *   4. `frontend rebuilt` — web/dist moved after this process started;
+ *   4. `frontend rebuilt` — web/dist is not the build this process adopted;
  *   5. `frontend source changed` — web/src, web/public, web/index.html,
  *      vite.config.ts or shared/*.ts is newer than the build being served
  *      (the `git pull` case: web/dist is gitignored and never moves);
- *   6. `server files edited` — a server/ or shared/ source newer than this run.
+ *   6. `server files edited` — a server/ or shared/ source changed or added
+ *      since this checker was built, which is at process start.
  *
  * A commit that cannot be read NOW is treated as "no signal" rather than as a
  * change: an unreadable .git must not nag the user forever.
  */
 export function createUpdateChecker(opts: UpdateCheckOptions): () => UpdateCheckResult {
-  const now = opts.now ?? ((): number => Date.now());
+  const now = opts.now ?? ((): number => performance.now()); // Monotonic: a cache age, not a time.
   const cacheMs = opts.cacheMs ?? UPDATE_CHECK_CACHE_MS;
   const scanLimit = opts.maxScanEntries ?? MAX_SCAN_ENTRIES;
   let cachedAt = -Infinity;
   let cached: UpdateCheckResult = NO_UPDATE;
+  const serverStamps = (): Map<string, { ms: number; size: number }> =>
+    new Map([...fileStamps(opts.serverDir, /\.(ts|mjs)$/), ...fileStamps(opts.sharedDir, /\.ts$/)]);
+  /** The server code this process runs, as it lay on disk when it started. */
+  const startedFrom = serverStamps();
+
+  /** A server source changed or added since then. One that went away is no signal (an editor may be saving it). */
+  const serverEdited = (): boolean => {
+    if (startedFrom.size === 0) return false; // Unreadable at the start: nothing to compare with.
+    for (const [path, stamp] of serverStamps()) {
+      const was = startedFrom.get(path);
+      if (was === undefined || was.ms !== stamp.ms || was.size !== stamp.size) return true;
+    }
+    return false;
+  };
 
   const compute = (): UpdateCheckResult => {
-    const startedMs = Date.parse(opts.startedAt());
-    if (Number.isNaN(startedMs)) return NO_UPDATE; // Not listening yet.
+    if (opts.startedAt() === '') return NO_UPDATE; // Not listening yet.
 
     if (!dependenciesInStep(opts.repoRoot)) {
       return { available: true, reason: UPDATE_DEPENDENCIES_CHANGED };
@@ -350,14 +434,17 @@ export function createUpdateChecker(opts: UpdateCheckOptions): () => UpdateCheck
       return { available: true, reason: UPDATE_FRONTEND_BUILD_MISSING };
     }
 
-    const indexMs = mtimeMsOf(join(opts.webDistDir, 'index.html'));
-    if (indexMs > startedMs || build.asset !== opts.bootAsset()) {
+    const adopted = opts.adoptedBuild();
+    if (
+      build.asset !== adopted.asset ||
+      build.buildId !== adopted.buildId ||
+      build.indexMtime !== adopted.indexMtime
+    ) {
       return { available: true, reason: UPDATE_FRONTEND_REBUILT };
     }
 
-    // Sources vs the BUILD, not vs startedAt: `web/dist` is gitignored, so a
-    // `git pull` moves web/src without ever touching the build, and the process
-    // start time says nothing about either. build-id.json is the build's own
+    // Sources vs the BUILD: `web/dist` is gitignored, so a `git pull` moves
+    // web/src without ever touching the build. build-id.json is the build's own
     // timestamp (the vite plugin writes it at the end of every build).
     const buildMs = mtimeMsOf(join(opts.webDistDir, BUILD_ID_FILE));
     const webDir = join(opts.repoRoot, 'web');
@@ -379,11 +466,7 @@ export function createUpdateChecker(opts: UpdateCheckOptions): () => UpdateCheck
       return { available: true, reason: UPDATE_FRONTEND_SOURCE_CHANGED };
     }
 
-    const serverMs = Math.max(
-      maxMtimeMs(opts.serverDir, /\.(ts|mjs)$/),
-      maxMtimeMs(opts.sharedDir, /\.ts$/),
-    );
-    if (serverMs > startedMs) return { available: true, reason: UPDATE_SERVER_FILES_EDITED };
+    if (serverEdited()) return { available: true, reason: UPDATE_SERVER_FILES_EDITED };
 
     return NO_UPDATE;
   };

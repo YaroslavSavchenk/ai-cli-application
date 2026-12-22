@@ -334,7 +334,7 @@ const { releaseChecker, checkUpdate, updateCheck, updater } = createUpdateWiring
   bundle,
   serverCommit,
   getStartedAt,
-  getWebAsset: () => webBuild.asset,
+  getWebBuild: () => webBuild,
 });
 
 // Mutable so the restart controller — which needs `server`, which needs this —
@@ -566,8 +566,8 @@ function beginListening(): void {
  * Adopt the frontend that is on disk NOW. Called at `go`: the parent's
  * preflight built and swapped web/dist while this process was waiting, so the
  * bundle read at module load is the OLD one — and it feeds the boot banner,
- * GET /api/runtime's `webBuild`, and the update check's "is the build newer
- * than me?" comparison, which would otherwise light the update pill on a
+ * GET /api/runtime's `webBuild`, and the update check's "is this still the
+ * build I adopted?" comparison, which would otherwise light the update pill on a
  * backend that had just been restarted.
  */
 function adoptWebBuild(): void {

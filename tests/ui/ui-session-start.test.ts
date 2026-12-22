@@ -6,8 +6,8 @@
  *
  * The real door and the real runtime reader (`web/src/ui/runtime-poll.ts`) on
  * the DOM double; `../api.ts`, `../state.ts`, `../log.ts` and `./update.ts` are
- * stubbed. The clock is node's mocked `Date`; the window timers are recorded
- * by the double and fired by hand.
+ * stubbed. The clock is a mocked `performance.now`; the window timers are
+ * recorded by the double and fired by hand.
  *
  * The last test reads source text: that no other module starts a session is a
  * rule about calls that do NOT exist, which no behaviour can show.
@@ -103,9 +103,15 @@ async function land(state: ClaudeUpdateState): Promise<void> {
   await RP.readRuntime();
   await settle();
 }
+/** The page's monotonic clock: the only one the wait and the poll may read. */
+let clock = 1_000_000;
+mock.method(performance, 'now', () => clock);
+function tick(ms: number): void {
+  clock += ms;
+}
 /** Let `ms` pass and fire the door's own second tick once. */
 async function pass(ms: number): Promise<void> {
-  mock.timers.tick(ms);
+  tick(ms);
   for (const t of [...dom.win.intervals]) t.fn();
   await settle();
 }
@@ -116,7 +122,6 @@ async function peek(p: Started): Promise<{ movedOn: boolean } | null | 'waiting'
 }
 
 beforeEach(async () => {
-  mock.timers.enable({ apis: ['Date'], now: 1_760_000_000_000 });
   H.state.restarting = false;
   H.posts.length = 0;
   await land('current');
@@ -127,7 +132,6 @@ afterEach(async () => {
   await settle();
   assert.equal(dom.win.intervals.length, 0, 'no wait, no timer');
   dom.win.timers.length = 0;
-  mock.timers.reset();
 });
 
 test('a Claude launch and a Claude resume wait while a check or an install runs; both start when it ends', async () => {
@@ -154,7 +158,7 @@ test('a Claude launch and a Claude resume wait while a check or an install runs;
 test('Codex, Gemini, Grok, a terminal and any other command never wait, and ask nothing first', async () => {
   await land('installing');
   H.reads = 0;
-  mock.timers.tick(60_000);
+  tick(60_000);
   for (const command of ['codex', 'gemini', 'grok', '/bin/bash', 'htop', 'claude-not']) {
     H.posts.length = 0;
     await SS.createSession({ command }, { key: command });
@@ -208,7 +212,7 @@ test('a session that starts by itself after the user typed or clicked is told so
     await land('installing');
     const a = SS.createSession({ command: 'claude' }, { key: type });
     await settle();
-    mock.timers.tick(5);
+    tick(5);
     dispatch(dom.body, type);
     await land('current');
     assert.equal((await a)?.movedOn, true, type);
@@ -216,7 +220,7 @@ test('a session that starts by itself after the user typed or clicked is told so
   await land('installing');
   const b = SS.createSession({ command: 'claude' }, { key: 'b' });
   await settle();
-  mock.timers.tick(5);
+  tick(5);
   dispatch(dom.body, 'pointerdown');
   SS.startWaitingNow();
   assert.equal((await b)?.movedOn, false);
@@ -224,7 +228,7 @@ test('a session that starts by itself after the user typed or clicked is told so
 
 test('an old answer is asked again before a Claude launch: a stale checking holds nothing', async () => {
   await land('checking');
-  mock.timers.tick(3_001);
+  tick(3_001);
   H.answer = () => Promise.resolve({ claude: claude('current') });
   H.reads = 0;
   await SS.createSession({ command: 'claude' }, { key: 'a' });
@@ -236,7 +240,7 @@ test('an old answer is asked again before a Claude launch: a stale checking hold
 
 test('a backend that refuses or never answers that question holds the launch two seconds at most', async () => {
   await land('installing');
-  mock.timers.tick(3_001);
+  tick(3_001);
   H.answer = () => Promise.reject(new Error('network'));
   await SS.createSession({ command: 'claude' }, { key: 'a' });
   assert.equal(H.posts.length, 1, 'the start itself says what is wrong');

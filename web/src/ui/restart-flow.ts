@@ -149,7 +149,7 @@ export interface RestartDeps {
   postRestart(): Promise<RestartHttpResult>;
   /** GET /health WITHOUT the token; true only on a 2xx. Never rejects. */
   health(): Promise<boolean>;
-  /** Monotonic-enough clock for the timeout budget. */
+  /** Monotonic clock for the timeout budget. */
   now(): number;
   /** Resolve after `ms`. */
   sleep(ms: number): Promise<void>;

@@ -39,7 +39,8 @@ priority.
   `tests/server/logging.test.ts` 5, `tests/server/logging-hardening.test.ts` 2,
   `tests/server/buildinfo.test.ts` 1 (pure-logger and build-info tests, no PTY,
   no race) — switch to `await removeTempDir(dir)` for uniformity.
-- [ ] CI flake (2026-11-22, run 45064858642, rerun green):
+- [x] (cause found and test fixed 2026-12-22: the line's stamp fell at or before
+  the injected clock) CI flake (2026-11-22, run 45064858642, rerun green):
   `tests/server/agents-launch-watcher.test.ts:109` 'C2 watcher: a STALE
   subagent row … does not keep it working' read 'working' instead of
   'waiting' on the runner. The test sets the agent file's mtime from
@@ -338,17 +339,22 @@ pass or a test-engineer brief, not a feature.
 
 ## From the terminal check of 2026-12-22
 
-- [ ] **A click on the tab that is already active takes the keyboard off the
+- [x] (fixed 2026-12-22) **A click on the tab that is already active takes the keyboard off the
   terminal**: focus stays on the tab, typing goes nowhere until you click the
   pane. `setActiveView` (`web/src/state-views.ts`) does nothing for the active
   view.
-- [ ] **Shell output can vanish after a reload when the pane was resized**: the
+- [ ] **Shell output can vanish after a reload when the pane was resized** (part
+  Q22, `.claude/plans/quality/PLAN-Q22.md`): the
   replay holds bash's redraw codes from the narrower width, and at the new
   width they erase real lines.
 - [ ] **Claude's trust dialog shows `Working`** instead of `Waiting for you`:
-  there is no turn state before the first turn.
+  there is no turn state before the first turn. Measured with 2.1.356: no BEL,
+  no title, no snapshot, no transcript while the dialog is up, so the app cannot
+  tell. Honest way out: a word such as `Starting` until the first title or
+  snapshot (a new `SessionInfo` field plus the word); a silence rule would call
+  a slow start `Waiting for you`. The user's choice.
 
-- [ ] **The agents watcher can read ONE poll through a swapped parent**: a
+- [x] (fixed 2026-12-22, `holdDir`) **The agents watcher can read ONE poll through a swapped parent**: a
   transcript folder replaced by a symlink between the poll's check and its open
   is read once and refused from the next poll on (seen once in
   `tests/server/agents-turn.test.ts` "a PARENT directory swapped…", 12 of 12

@@ -2,8 +2,9 @@
  * The session's OWN transcript, read for its turn verdict (Nocturne B11,
  * .claude/plans/nocturne/PLAN-B11.md; C2 added the launches it keeps open):
  * `readMain` derives `<parent>/<uuid>.jsonl` from the tracked subagents
- * directory, re-checks the realpath boundary on every poll, opens it
- * O_RDONLY|O_NOFOLLOW|O_NONBLOCK, reads its tail on first sight and then
+ * directory, opens its folder and judges where that lies on every poll
+ * (holdDir), opens it O_RDONLY|O_NOFOLLOW|O_NONBLOCK, reads its tail on first
+ * sight and then
  * incrementally, and folds its lines (server/agents-fold.ts foldTurnLine).
  * Also the read limits and the line splitter the agent transcripts in
  * server/agents.ts share with it (MAX_READ_PER_POLL, splitLines).
@@ -16,17 +17,17 @@
  * `this.#x` becoming `ctx.x`, with the state and helpers only they and the
  * agent reads use. Siblings: server/agents.ts (AgentsWatcher: the poll, the
  * agent reads, the rows), server/agents-path.ts (subagentsDirFor,
- * pendingSlug), server/agents-fold.ts, server/agents-verdict.ts,
+ * pendingSlug, holdDir), server/agents-fold.ts, server/agents-verdict.ts,
  * server/agents-workflows.ts.
  */
-import { constants as fsConstants, fstatSync, lstatSync, openSync, readSync, realpathSync } from 'node:fs';
+import { constants as fsConstants, fstatSync, openSync, readSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { closeQuietly } from './config.ts';
 import { describeError, oneLine, type Logger } from './config-log.ts';
 import { isUuid } from './conversation.ts';
 import { isUnder } from './fsbrowse.ts';
 import { foldTurnLine, newTurnFold, type TurnFold } from './agents-fold.ts';
-import { pendingSlug } from './agents-path.ts';
+import { holdDir, pendingSlug, type HeldDir } from './agents-path.ts';
 
 /**
  * Most bytes read from ONE transcript in ONE poll. A 15-minute agent's file is
@@ -98,16 +99,16 @@ interface MainSession {
  * `<parent>/<uuid>/subagents` that subagentsDirFor() built — never read from
  * the snapshot again. A tracked directory not of that shape gives no turn.
  *
- * THE BOUNDARY, RE-CHECKED EVERY TICK on the file actually opened (B7
- * amendment 2): the parent is realpath'd and must sit inside the real
- * projects root, and the file's own realpath must be exactly
- * `<real parent>/<uuid>.jsonl` — a symlink at the final component (even one
- * pointing inside the root) is refused, not followed. The open itself is
- * O_RDONLY|O_NOFOLLOW|O_NONBLOCK and fstat must say regular file, so a
- * symlink swapped in after the check is refused and a FIFO never blocks.
+ * THE BOUNDARY, RE-CHECKED EVERY TICK on what was actually opened (B7
+ * amendment 2): the folder is opened, and the OPEN folder must lie inside the
+ * real projects root (holdDir) — so a folder swapped for a symlink at any
+ * moment is refused, never read once. The transcript is then opened by its
+ * name IN that folder, O_RDONLY|O_NOFOLLOW|O_NONBLOCK: a symlink wearing the
+ * name (even one pointing inside the root, or nowhere) is refused, not
+ * followed, and fstat must say regular file, so a FIFO never blocks.
  *
- * States: a file that does not exist (lstat ENOENT — Claude Code creates it
- * at the first prompt) is 'waiting'; a refused or unreadable one has no
+ * States: a file that does not exist (ENOENT — Claude Code creates it at the
+ * first prompt) is 'waiting'; a refused or unreadable one has no
  * verdict; a readable one keeps the verdict of its last counting line, and
  * (C2) the question flag and the launches its lines left open. Any reset
  * forgets all of it: a shrunk or replaced file is folded again from its tail.
@@ -134,54 +135,60 @@ export function readMain(
     resetMain(session);
     return; // No projects root: nothing may be read.
   }
-  let realParent: string;
-  try {
-    realParent = realpathSync(dirname(uuidDir));
-  } catch {
-    resetMain(session);
+  const folder = dirname(uuidDir);
+  let parent = holdDir(folder);
+  if (parent === null) {
     // B11 F1: the slug folder does not exist YET (one missing component
     // directly under the real root) — Claude Code has written nothing, so
     // the session sits at its first prompt. Anything else missing: no turn.
-    if (pendingSlug(dirname(uuidDir), realRoot)) session.main.fold.turn = 'waiting';
+    if (pendingSlug(folder, realRoot)) {
+      resetMain(session);
+      session.main.fold.turn = 'waiting';
+      return;
+    }
+    // Not missing after all: Claude Code created it between the two looks. A
+    // second try, or the turn would blink out for this one poll.
+    parent = holdDir(folder);
+  }
+  if (parent === null) {
+    resetMain(session);
     return;
   }
-  if (!isUnder(realParent, realRoot)) {
-    refuseMain(ctx, id, session, dirname(uuidDir));
-    return;
-  }
-  const file = join(realParent, name);
-
-  let realFile: string;
   try {
-    realFile = realpathSync(file);
-  } catch {
-    // Missing (the session sits at its first prompt) or a dangling symlink.
-    // Only a TRULY missing name is 'waiting'; lstat does not follow.
-    let missing = false;
-    try {
-      lstatSync(file);
-    } catch (err) {
-      missing = (err as NodeJS.ErrnoException).code === 'ENOENT';
+    if (isUnder(parent.real, realRoot)) readMainFile(ctx, id, session, budget, parent, name);
+    else refuseMain(ctx, id, session, folder);
+  } finally {
+    closeQuietly(parent.fd);
+  }
+}
+
+/** The transcript `name` in its folder, held open and inside the root: open, judge, read, fold. */
+function readMainFile(
+  ctx: MainReadContext,
+  id: string,
+  session: MainSession,
+  budget: { left: number },
+  parent: HeldDir,
+  name: string,
+): void {
+  const file = join(parent.real, name); // For the log only: reads go through `parent.at`.
+  let fd: number;
+  try {
+    fd = openSync(join(parent.at, name), fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW | fsConstants.O_NONBLOCK);
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code;
+    if (code === 'ELOOP') {
+      refuseMain(ctx, id, session, file); // A symlink wears the name, dangling or not.
+      return;
     }
     resetMain(session);
-    if (missing) session.main.fold.turn = 'waiting';
-    return;
-  }
-  if (realFile !== file) {
-    refuseMain(ctx, id, session, file);
+    // Truly missing: the session sits at its first prompt. Unreadable: no turn.
+    if (code === 'ENOENT') session.main.fold.turn = 'waiting';
     return;
   }
   if (session.mainRefusalLogged) {
     session.mainRefusalLogged = false;
     ctx.log('debug', `${id}: ${oneLine(file)} now inside the projects root, reading it again`);
-  }
-
-  let fd: number;
-  try {
-    fd = openSync(file, fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW | fsConstants.O_NONBLOCK);
-  } catch {
-    resetMain(session);
-    return; // Vanished since realpath, swapped for a symlink, or unreadable.
   }
   try {
     const stat = fstatSync(fd);
