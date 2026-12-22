@@ -21,8 +21,8 @@ const NONE = new Set<PrefField>();
 const HELD: ClaudeChoice = { model: 'claude-opus-4-8', perm: 'plan', effort: 'low' };
 const WANTED: ClaudeChoice = { model: 'claude-fable-5-1', perm: 'bypassPermissions', effort: 'max' };
 
-test('projectChoice: no project, or one with no preferences, is Opus 5.5 / Always ask / Default', () => {
-  const fallback: ClaudeChoice = { model: 'claude-opus-5-5', perm: 'default', effort: 'default' };
+test('projectChoice: no project, or one with no preferences, is Opus 5.6 / Always ask / Default', () => {
+  const fallback: ClaudeChoice = { model: 'claude-opus-5-6', perm: 'default', effort: 'default' };
   assert.deepEqual(projectChoice(undefined), fallback);
   assert.deepEqual(projectChoice({}), fallback);
 });

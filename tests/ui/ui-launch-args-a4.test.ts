@@ -102,7 +102,7 @@ test('A4 tool cards: each selectable card spawns exactly what its old segment sp
     byCard[t.id] = composeSpawn(form({ kind: t.kind, customLine: 'htop --tree' }));
   }
   assert.deepEqual(byCard, {
-    claude: { command: 'claude', args: ['--model', 'claude-opus-5-5', '--permission-mode', 'manual'] },
+    claude: { command: 'claude', args: ['--model', 'claude-opus-5-6', '--permission-mode', 'manual'] },
     codex: { command: 'codex', args: ['-a', 'on-request', '-s', 'read-only'] },
     gemini: { command: 'gemini', args: [] },
     grok: { command: 'grok', args: [] },
@@ -153,11 +153,11 @@ test('A4 Start from: `The last conversation in this project` IS the old checkbox
 
   assert.deepEqual(composeSpawn(form({ continueLast: continueFromStart('continue') })), {
     command: 'claude',
-    args: ['--model', 'claude-opus-5-5', '--permission-mode', 'manual', '--continue'],
+    args: ['--model', 'claude-opus-5-6', '--permission-mode', 'manual', '--continue'],
   });
   assert.deepEqual(composeSpawn(form({ continueLast: continueFromStart('fresh') })), {
     command: 'claude',
-    args: ['--model', 'claude-opus-5-5', '--permission-mode', 'manual'],
+    args: ['--model', 'claude-opus-5-6', '--permission-mode', 'manual'],
   });
   // The checkbox's hardest case, now reached through the select.
   assert.deepEqual(
@@ -194,7 +194,7 @@ test('A4 full matrix: model x permission card x effort x Start from -> the pre-A
       }
     }
   }
-  assert.equal(n, 16 * 4 * 6 * 2, 'the matrix must really cover every state');
+  assert.equal(n, 18 * 4 * 6 * 2, 'the matrix must really cover every state');
 });
 
 test('A4 other card: the custom line with and without a project spawns what it always did', () => {
@@ -209,8 +209,8 @@ test('A4 other card: the custom line with and without a project spawns what it a
 
 test('A4 display labels: capitalised model and effort words, the VALUES unchanged', () => {
   assert.deepEqual(Object.values(MODEL_LABEL), [
-    'Fable 5.2', 'Opus 5.5', 'Sonnet 5.5', 'Haiku 5.5',
-    'Fable 5.1', 'Opus 5', 'Sonnet 5', 'Fable 5', 'Opus 4.8', 'Opus 4.7', 'Opus 4.6', 'Opus 4.5', 'Opus 4.1',
+    'Fable 5.2', 'Opus 5.6', 'Sonnet 5.6', 'Haiku 5.5',
+    'Opus 5.5', 'Sonnet 5.5', 'Fable 5.1', 'Opus 5', 'Sonnet 5', 'Fable 5', 'Opus 4.8', 'Opus 4.7', 'Opus 4.6', 'Opus 4.5', 'Opus 4.1',
     'Sonnet 4.6', 'Sonnet 4.5', 'Haiku 4.5',
   ]);
   assert.deepEqual(EFFORT_LABEL, {
@@ -481,6 +481,11 @@ test('B5 modelLabel: EVERY tool`s model id reads as the word its dialog select s
   assert.equal(modelLabel('pro'), 'Pro');
   assert.equal(modelLabel('grok-4.6'), 'Grok 4.6');
   assert.equal(modelLabel('opus'), 'Opus', 'claude unchanged');
+  // No longer offered, still in old history rows: they keep their name.
+  for (const [id, label] of [['gpt-5.4', 'GPT-5.4'], ['gpt-5.4-mini', 'GPT-5.4 Mini']] as const) {
+    assert.equal(TOOLS.codex.models.some((m) => m.id === id), false, `${id} is not offered`);
+    assert.equal(modelLabel(id), label);
+  }
 });
 
 test('B5 model ids: one id never means two different words across the four tables', () => {

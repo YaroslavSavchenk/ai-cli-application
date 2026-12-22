@@ -1,7 +1,7 @@
 ---
 type: decision
 created: 2026-10-13
-updated: 2026-10-13
+updated: 2026-12-22
 tags: [nocturne, d1, projects, launch-dialog, models]
 ---
 # D1: project preferences editable per project row, Claude models pinned by version
@@ -39,3 +39,5 @@ oudere model."
   changed by hand during this open wins.
 - Server validates `defaultModel` by pattern `^[a-z0-9][a-z0-9.-]{0,63}$`,
   never by list (a new model must not need a backend change).
+
+**Pool update 2026-12-22 (user):** Opus 5.6 and Sonnet 5.6 replace 5.5 as newest, fallback and alias target; a project that stored `claude-opus-5-5` keeps launching it; Codex's list follows its own catalog at rust-v0.179.0 (GPT-5.4 and `minimal` out, Max and Ultra in); a level a Codex model lacks is not offered and never sent, because Codex silently runs another one.

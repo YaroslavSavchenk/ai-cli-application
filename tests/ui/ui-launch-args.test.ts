@@ -316,7 +316,7 @@ test('composeSpawn: the claude kind is `claude` + composeArgs, unchanged', () =>
   });
   assert.deepEqual(composeSpawn(form({ continueLast: true })), {
     command: 'claude',
-    args: ['--model', 'claude-opus-5-5', '--permission-mode', 'manual', '--continue'],
+    args: ['--model', 'claude-opus-5-6', '--permission-mode', 'manual', '--continue'],
   });
 });
 
@@ -355,7 +355,7 @@ test('composeSpawn: every kind answers, and only the composed kind is read', () 
   // selected kind and ignore the rest.
   const full = form({ kind: 'claude', shell: 'powershell', customLine: 'htop' });
   const byKind: Record<LaunchKind, unknown> = {
-    claude: { command: 'claude', args: ['--model', 'claude-opus-5-5', '--permission-mode', 'manual'] },
+    claude: { command: 'claude', args: ['--model', 'claude-opus-5-6', '--permission-mode', 'manual'] },
     // The three B5 agents with no per-tool field set: their own defaults.
     codex: { command: 'codex', args: ['-a', 'on-request', '-s', 'read-only'] },
     gemini: { command: 'gemini', args: [] },
@@ -502,9 +502,9 @@ test('isPerm / isModelId / isEffort: only the fixed vocabularies pass', () => {
   for (const bad of ['skip-permissions', 'standard', '', 'DEFAULT', 42, null, undefined]) {
     assert.equal(isPerm(bad), false);
   }
-  for (const m of ['claude-opus-5-5', 'claude-fable-5-1', 'claude-opus-4-1']) assert.ok(isModelId(m));
+  for (const m of ['claude-opus-5-6', 'claude-fable-5-1', 'claude-opus-4-1']) assert.ok(isModelId(m));
   // A bare alias is not a pool id (D1): it RESOLVES to one (`resolveModel`).
-  for (const bad of ['opus', 'fable', 'gpt-4', 'Opus 5.5', 'claude-opus-9', '', 3, null]) {
+  for (const bad of ['opus', 'fable', 'gpt-4', 'Opus 5.6', 'claude-opus-9', '', 3, null]) {
     assert.equal(isModelId(bad), false, String(bad));
   }
   for (const e of ['default', 'low', 'medium', 'high', 'xhigh', 'max']) assert.ok(isEffort(e));
@@ -523,11 +523,11 @@ test('isPerm / isModelId / isEffort: only the fixed vocabularies pass', () => {
  * new `defaultPerm` / `defaultEffort` tiers are in `ui-launch-args-d1.test.ts`.
  */
 
-test('resolveModel: explicit project model > the named fallback Opus 5.5', () => {
+test('resolveModel: explicit project model > the named fallback Opus 5.6', () => {
   assert.equal(resolveModel('claude-haiku-4-5'), 'claude-haiku-4-5'); // project wins
-  assert.equal(resolveModel(undefined), 'claude-opus-5-5'); // the named fallback
-  assert.equal(resolveModel('gpt-4'), 'claude-opus-5-5'); // unknown project model falls through
-  assert.equal(resolveModel(''), 'claude-opus-5-5');
+  assert.equal(resolveModel(undefined), 'claude-opus-5-6'); // the named fallback
+  assert.equal(resolveModel('gpt-4'), 'claude-opus-5-6'); // unknown project model falls through
+  assert.equal(resolveModel(''), 'claude-opus-5-6');
 });
 
 test('resolvePerm: legacy project skip-permissions > hardcoded default', () => {

@@ -64,18 +64,19 @@ test('the Model select: the newest four as plain options, then ONE "Older models
   const kids = sel.children.filter((c): c is FakeElement => c instanceof FakeElement);
   assert.deepEqual(
     kids.map((c) => (c.tagName === 'OPTION' ? c.textContent : `[${c.tagName}]`)),
-    ['Fable 5.2', 'Opus 5.5', 'Sonnet 5.5', 'Haiku 5.5', '[OPTGROUP]'],
+    ['Fable 5.2', 'Opus 5.6', 'Sonnet 5.6', 'Haiku 5.5', '[OPTGROUP]'],
   );
   const group = kids[4] as FakeElement & { label?: string };
   assert.equal(group.label, 'Older models');
   assert.deepEqual(
     group.children.map((c) => c.textContent),
     [
-      'Fable 5.1', 'Opus 5', 'Sonnet 5', 'Fable 5', 'Opus 4.8', 'Opus 4.7', 'Opus 4.6', 'Opus 4.5', 'Opus 4.1',
+      'Opus 5.5', 'Sonnet 5.5', 'Fable 5.1', 'Opus 5', 'Sonnet 5', 'Fable 5',
+      'Opus 4.8', 'Opus 4.7', 'Opus 4.6', 'Opus 4.5', 'Opus 4.1',
       'Sonnet 4.6', 'Sonnet 4.5', 'Haiku 4.5',
     ],
   );
-  assert.equal(sel.value, 'claude-opus-5-5', 'no preference: Opus 5.5, not the first entry');
+  assert.equal(sel.value, 'claude-opus-5-6', 'no preference: Opus 5.6, not the first entry');
 });
 
 test('a model from Older models launches its pinned id', async () => {
@@ -85,11 +86,29 @@ test('a model from Older models launches its pinned id', async () => {
   assert.deepEqual((await launch())?.args, ['--model', 'claude-opus-4-8', '--permission-mode', 'manual']);
 });
 
+test('a project that stored the previous Opus by its full id opens on it and launches exactly that', async () => {
+  openWith([{ ...PROJ, defaultModel: 'claude-opus-5-5' }]);
+  userClick(tool('Claude Code'));
+  assert.equal(byName('model').value, 'claude-opus-5-5');
+  assert.deepEqual((await launch())?.args, ['--model', 'claude-opus-5-5', '--permission-mode', 'manual']);
+});
+
+test('a Codex model id stored as a project’s model (a hand-edited file) breaks neither tool’s form', async () => {
+  await openReady({ projects: [{ ...PROJ, defaultModel: 'gpt-5.4', defaultEffort: 'minimal' as never }] });
+  userClick(tool('Claude Code'));
+  assert.deepEqual((await launch())?.args, ['--model', 'claude-opus-5-6', '--permission-mode', 'manual']);
+  await openReady({ projects: [{ ...PROJ, defaultModel: 'gpt-5.4', defaultEffort: 'minimal' as never }] });
+  userClick(tool('Codex'));
+  assert.equal(byName('model').value, 'default');
+  assert.equal(byName('effort').value, 'default');
+  assert.deepEqual((await launch())?.args, ['-a', 'on-request', '-s', 'read-only']);
+});
+
 test('picking another project inside the dialog applies ITS preferences', async () => {
   openWith([SONNET, BOLD]);
   userClick(tool('Claude Code'));
   assert.equal(byName('project').value, 'p2');
-  assert.equal(byName('model').value, 'claude-sonnet-5-5', 'the first project’s alias, resolved');
+  assert.equal(byName('model').value, 'claude-sonnet-5-6', 'the first project’s alias, resolved');
   pickProject('p3');
   assert.equal(byName('model').value, 'claude-fable-5-2');
   assert.ok(checked(permCard('No prompts')));
@@ -108,10 +127,10 @@ test('a project with no preferences, picked after one with them, lands on the fa
   userClick(tool('Claude Code'));
   assert.ok(checked(permCard('No prompts')), 'non-vacuity: the first project armed it');
   pickProject('p1');
-  assert.equal(byName('model').value, 'claude-opus-5-5');
+  assert.equal(byName('model').value, 'claude-opus-5-6');
   assert.ok(checked(permCard('Always ask')), 'a No prompts preference never rides along to the next project');
   assert.equal(byName('effort').value, 'default');
-  assert.deepEqual((await launch())?.args, ['--model', 'claude-opus-5-5', '--permission-mode', 'manual']);
+  assert.deepEqual((await launch())?.args, ['--model', 'claude-opus-5-6', '--permission-mode', 'manual']);
 });
 
 test('a field changed by hand survives a project switch; the untouched ones follow the project', async () => {
@@ -174,7 +193,7 @@ test('D5: a project that prefers Always ask launches Claude Code with `--permiss
   assert.deepEqual(await launch(), {
     projectId: 'p4',
     command: 'claude',
-    args: ['--model', 'claude-opus-5-5', '--permission-mode', 'manual'],
+    args: ['--model', 'claude-opus-5-6', '--permission-mode', 'manual'],
     cols: 120,
     rows: 40,
   });
@@ -218,8 +237,8 @@ test('a mode picked by hand survives a tool that cannot take it: Always ask ther
 test('a hostile hand-edited model preference never reaches the argv: the fallback model, no extra flag', async () => {
   openWith([{ ...PROJ, defaultModel: '--dangerously-skip-permissions' }]);
   userClick(tool('Claude Code'));
-  assert.equal(byName('model').value, 'claude-opus-5-5');
-  assert.deepEqual((await launch())?.args, ['--model', 'claude-opus-5-5', '--permission-mode', 'manual']);
+  assert.equal(byName('model').value, 'claude-opus-5-6');
+  assert.deepEqual((await launch())?.args, ['--model', 'claude-opus-5-6', '--permission-mode', 'manual']);
 });
 
 test('project intent (drawer row Session) lays THAT project’s preferences on', async () => {
@@ -244,7 +263,7 @@ test('a model or effort picked on Codex is Codex’s own: Claude Code still foll
   await openReady({ projects: [PROJ, BOLD] });
   userClick(tool('Codex'));
   pickByLabel(byName('model'), 'GPT-6 Astra');
-  pickByLabel(byName('effort'), 'Minimal');
+  pickByLabel(byName('effort'), 'Ultra');
   pickProject('p3');
   userClick(tool('Claude Code'));
   assert.equal(byName('model').value, 'claude-fable-5-2', 'a Codex pick is no hand change of Claude’s model');

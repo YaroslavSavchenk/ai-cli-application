@@ -30,6 +30,8 @@ import {
   TOOLS,
   GROK_PERM_HINT,
   composeCodexArgs,
+  effortsFor,
+  fitEffort,
   composeGeminiArgs,
   composeGrokArgs,
   isToolModel,
@@ -83,11 +85,11 @@ test('B5 Codex: the hardest state — options BEFORE the resume subcommand', () 
     '-c', 'model_reasoning_effort=high',
     'resume', '--last',
   ]);
-  const args = composeCodexArgs('gpt-5.4-mini', 'bypassPermissions', 'minimal', 'pick');
+  const args = composeCodexArgs('gpt-5.6-luna', 'bypassPermissions', 'max', 'pick');
   assert.deepEqual(args, [
-    '-m', 'gpt-5.4-mini',
+    '-m', 'gpt-5.6-luna',
     '--dangerously-bypass-approvals-and-sandbox',
-    '-c', 'model_reasoning_effort=minimal',
+    '-c', 'model_reasoning_effort=max',
     'resume',
   ]);
   assert.ok(args.indexOf('resume') === args.length - 1, 'the subcommand is LAST');
@@ -114,8 +116,79 @@ test('B5 Codex: every model and every effort emits its own id, the sentinels not
       e.id,
     );
   }
-  // Codex has no `max` level (the CLI does not take one).
-  assert.equal(TOOLS.codex.efforts.some((e) => e.id === 'max'), false);
+});
+
+test('Codex: a model or level no longer offered emits nothing in a new launch — Codex keeps its own default', () => {
+  const ask = ['-a', 'on-request', '-s', 'read-only'];
+  for (const model of ['gpt-5.4', 'gpt-5.4-mini']) {
+    assert.deepEqual(composeCodexArgs(model, 'default', 'default', 'fresh'), ask, model);
+  }
+  assert.deepEqual(composeCodexArgs('default', 'default', 'minimal', 'fresh'), ask);
+  // `persistent` exists in Codex and is deliberately not offered.
+  assert.deepEqual(composeCodexArgs('gpt-6.3-astra', 'default', 'persistent', 'fresh'), ['-m', 'gpt-6.3-astra', ...ask]);
+  assert.deepEqual(composeSpawn(form({ kind: 'codex', codexModel: 'gpt-5.4', codexEffort: 'minimal' })), {
+    command: 'codex',
+    args: ask,
+  });
+});
+
+/** Written out, not derived: the highest level each Codex model takes. */
+const CODEX_TOP: Record<string, 'ultra' | 'max' | 'xhigh'> = {
+  default: 'ultra',
+  'gpt-6.3-astra': 'ultra',
+  'gpt-6.2-sol': 'ultra',
+  'gpt-6.2-astra': 'ultra',
+  'gpt-6.1-terra': 'ultra',
+  'gpt-6.1-sol': 'ultra',
+  'gpt-6-astra': 'ultra',
+  'gpt-6-sol': 'ultra',
+  'gpt-6-luna': 'max',
+  'gpt-5.6-sol': 'ultra',
+  'gpt-5.6-terra': 'ultra',
+  'gpt-5.6-luna': 'max',
+  'gpt-5.5': 'xhigh',
+};
+const CODEX_LEVELS = ['default', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'];
+
+test('Codex: every model offers exactly the levels it takes', () => {
+  assert.deepEqual(Object.keys(CODEX_TOP), TOOLS.codex.models.map((m) => m.id), 'every model is in the table');
+  for (const [model, top] of Object.entries(CODEX_TOP)) {
+    assert.deepEqual(
+      effortsFor('codex', model).map((e) => e.id),
+      CODEX_LEVELS.slice(0, CODEX_LEVELS.indexOf(top) + 1),
+      model,
+    );
+  }
+});
+
+test('Codex: argv for every model x level — a level the model lacks is sent as the highest it has', () => {
+  let n = 0;
+  for (const [model, top] of Object.entries(CODEX_TOP)) {
+    for (const wanted of CODEX_LEVELS) {
+      const sent = CODEX_LEVELS.indexOf(wanted) > CODEX_LEVELS.indexOf(top) ? top : wanted;
+      assert.deepEqual(
+        composeCodexArgs(model, 'default', wanted, 'fresh'),
+        [
+          ...(model === 'default' ? [] : ['-m', model]),
+          '-a', 'on-request', '-s', 'read-only',
+          ...(sent === 'default' ? [] : ['-c', `model_reasoning_effort=${sent}`]),
+        ],
+        `${model} x ${wanted}`,
+      );
+      n++;
+    }
+  }
+  assert.equal(n, 13 * 7, 'the matrix covers every pair');
+});
+
+test('the other tools offer their whole effort list whatever the model, and keep the level asked for', () => {
+  for (const kind of ['claude', 'gemini', 'grok'] as const) {
+    for (const m of TOOLS[kind].models) {
+      assert.equal(effortsFor(kind, m.id), TOOLS[kind].efforts, `${kind} ${m.id}`);
+      for (const e of TOOLS[kind].efforts) assert.equal(fitEffort(kind, m.id, e.id), e.id, `${kind} ${m.id} ${e.id}`);
+    }
+  }
+  assert.equal(fitEffort('grok', 'default', 'ultra'), 'default', 'another tool’s level is Default, not the highest');
 });
 
 test('B5 Gemini: the whole permission column and both start-from values, verbatim', () => {
@@ -255,7 +328,7 @@ test('B5 claude resume: a conversation id replaces --continue, never joins it', 
   ]);
   assert.deepEqual(composeSpawn(form({ resumeId: 'q-9', continueLast: true })), {
     command: 'claude',
-    args: ['--model', 'claude-opus-5-5', '--permission-mode', 'manual', '--resume', 'q-9'],
+    args: ['--model', 'claude-opus-5-6', '--permission-mode', 'manual', '--resume', 'q-9'],
   });
 });
 
@@ -287,7 +360,8 @@ test('B5 tool vocabularies: labels are display-only and every id passes its own 
   assert.equal(isToolModel('codex', 'opus'), false);
   assert.equal(isToolModel('gemini', 'grok-4.6'), false);
   assert.equal(isToolEffort('gemini', 'high'), false, 'Gemini CLI has no effort levels at all');
-  assert.equal(isToolEffort('codex', 'max'), false);
+  assert.equal(isToolEffort('codex', 'minimal'), false);
+  assert.equal(isToolEffort('claude', 'ultra'), false, 'Ultra is Codex’s level only');
   assert.equal(isToolStart('gemini', 'pick'), false);
   for (const bad of ['', 'GPT-6 Astra', 7, null, undefined]) {
     assert.equal(isToolModel('codex', bad), false, JSON.stringify(bad));
@@ -299,24 +373,30 @@ test('B5 tool vocabularies: the model and effort tables, spelled out', () => {
     TOOLS.codex.models.map((m) => [m.id, m.label]),
     [
       ['default', 'Default'],
+      ['gpt-6.3-astra', 'GPT-6.3 Astra'],
+      ['gpt-6.2-sol', 'GPT-6.2 Sol'],
+      ['gpt-6.2-astra', 'GPT-6.2 Astra'],
+      ['gpt-6.1-terra', 'GPT-6.1 Terra'],
+      ['gpt-6.1-sol', 'GPT-6.1 Sol'],
       ['gpt-6-astra', 'GPT-6 Astra'],
+      ['gpt-6-sol', 'GPT-6 Sol'],
+      ['gpt-6-luna', 'GPT-6 Luna'],
       ['gpt-5.6-sol', 'GPT-5.6 Sol'],
       ['gpt-5.6-terra', 'GPT-5.6 Terra'],
       ['gpt-5.6-luna', 'GPT-5.6 Luna'],
       ['gpt-5.5', 'GPT-5.5'],
-      ['gpt-5.4', 'GPT-5.4'],
-      ['gpt-5.4-mini', 'GPT-5.4 Mini'],
     ],
   );
   assert.deepEqual(
     TOOLS.codex.efforts.map((e) => [e.id, e.label]),
     [
       ['default', 'Default'],
-      ['minimal', 'Minimal'],
       ['low', 'Low'],
       ['medium', 'Medium'],
       ['high', 'High'],
       ['xhigh', 'Extra high'],
+      ['max', 'Max'],
+      ['ultra', 'Ultra'],
     ],
   );
   assert.deepEqual(
@@ -390,14 +470,14 @@ test('a value outside a tool’s OWN vocabulary emits nothing — including anot
   const smuggled = 'gpt-9-unknown; rm -rf ~';
   assert.deepEqual(composeCodexArgs(smuggled, 'default', 'default', 'fresh'), CODEX_ASK);
   assert.deepEqual(composeCodexArgs('default', 'default', smuggled, 'fresh'), CODEX_ASK);
-  // `max` is claude's effort id and `flash` is gemini's model id: neither is codex's.
-  assert.deepEqual(composeCodexArgs('flash', 'default', 'max', 'fresh'), CODEX_ASK);
+  // `flash` is gemini's model id, not codex's; `none` is no tool's effort id.
+  assert.deepEqual(composeCodexArgs('flash', 'default', 'none', 'fresh'), CODEX_ASK);
   assert.deepEqual(composeGeminiArgs(smuggled, 'default', 'fresh'), []);
   assert.deepEqual(composeGeminiArgs('gpt-6-astra', 'default', 'fresh'), []);
   assert.deepEqual(composeGrokArgs(smuggled, 'default', smuggled, 'fresh'), []);
   assert.deepEqual(composeGrokArgs('gpt-5.5', 'default', 'xhigh', 'fresh'), []);
   // Through the one composition path as well.
-  assert.deepEqual(composeSpawn(form({ kind: 'codex', codexModel: 'flash', codexEffort: 'max' })), {
+  assert.deepEqual(composeSpawn(form({ kind: 'codex', codexModel: 'flash', codexEffort: 'none' })), {
     command: 'codex',
     args: CODEX_ASK,
   });

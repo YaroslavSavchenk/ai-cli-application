@@ -89,7 +89,7 @@ export interface Project {
   name: string;
   /** Absolute path to an existing directory. */
   path: string;
-  /** A Claude Code `--model` id (`claude-opus-5-5`); older files hold a bare alias (`opus`). */
+  /** A Claude Code `--model` id (`claude-opus-5-6`); older files hold a bare alias (`opus`). */
   defaultModel?: string;
   /** Legacy two-value mode: no longer sent by the UI; `defaultPerm` wins when both exist (D1, 2026-10-13). */
   defaultMode?: PermissionMode;

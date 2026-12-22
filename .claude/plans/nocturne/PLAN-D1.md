@@ -4,6 +4,8 @@ Status: LANDED 2026-10-13 (`04d9cd1`; user-verified in DEV the same day: "done s
 
 Pool update 2026-11-24 (v0.4.6 verify, Claude Code 2.1.325; user-approved): the newest four are now Fable 5.2 `claude-fable-5-2`, Opus 5.5 `claude-opus-5-5`, Sonnet 5.5 `claude-sonnet-5-5`, Haiku 5.5 `claude-haiku-5-5`; Fable 5.1 heads "Older models", Haiku 4.5 ends it (16 models); aliases `fable` → `claude-fable-5-2`, `haiku` → `claude-haiku-5-5` (`opus`, `sonnet` unchanged). The 2026-10-13 text below stays as written.
 
+Pool update 2026-12-22 (Claude Code 2.1.356; user-approved): the newest four are now Fable 5.2 `claude-fable-5-2`, Opus 5.6 `claude-opus-5-6`, Sonnet 5.6 `claude-sonnet-5-6`, Haiku 5.5 `claude-haiku-5-5`; Opus 5.5 and Sonnet 5.5 head "Older models" (18 models); aliases `opus` → `claude-opus-5-6`, `sonnet` → `claude-sonnet-5-6` (`fable`, `haiku` unchanged); the fallback is Opus 5.6. Codex's own list and levels (B5) follow its catalog at rust-v0.179.0 the same day.
+
 Part D1 of `.claude/plans/PLAN-NOCTURNE.md` (Track D, fixes and asks after the v0.4.0 release). Conventions: `.claude/plans/README.md`.
 
 ## What the user gets

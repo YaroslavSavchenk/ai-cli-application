@@ -303,6 +303,56 @@ test('B5 per-tool memory: a level chosen for one tool never reaches another', as
   ]);
 });
 
+test('Codex: the effort select follows the model — a level it lacks moves to its highest and does not come back', async () => {
+  const levels = (): string[] => byName('effort').options.map((o) => o.textContent);
+  const ALL = ['Default', 'Low', 'Medium', 'High', 'Extra high', 'Max', 'Ultra'];
+  await openReady({});
+  userClick(tool('Codex'));
+  assert.deepEqual(levels(), ALL, 'Default offers every level');
+  const effortEl = byName('effort');
+  for (const [model, from, to, offered] of [
+    ['GPT-6 Luna', 'Ultra', 'max', ALL.slice(0, 6)],
+    ['GPT-5.6 Luna', 'Ultra', 'max', ALL.slice(0, 6)],
+    ['GPT-5.5', 'Ultra', 'xhigh', ALL.slice(0, 5)],
+    ['GPT-5.5', 'Max', 'xhigh', ALL.slice(0, 5)],
+    ['GPT-5.5', 'High', 'high', ALL.slice(0, 5)],
+    ['GPT-5.5', 'Default', 'default', ALL.slice(0, 5)],
+  ] as const) {
+    pickByLabel(byName('model'), 'GPT-6 Sol');
+    pickByLabel(byName('effort'), from);
+    byName('model').focus();
+    pickByLabel(byName('model'), model);
+    assert.deepEqual(levels(), offered, `${model} offers`);
+    assert.equal(byName('effort').value, to, `${from} on ${model}`);
+    assert.equal(doc.activeElement, byName('model'), 'the keyboard stays on the model select');
+    pickByLabel(byName('model'), 'GPT-6 Sol');
+    assert.deepEqual(levels(), ALL, 'back on GPT-6 Sol every level is offered again');
+    assert.equal(byName('effort').value, to, 'but the old choice does not come back');
+  }
+  assert.equal(byName('effort'), effortEl, 'the same select element throughout');
+  pickByLabel(byName('effort'), 'Ultra');
+  pickByLabel(byName('model'), 'GPT-6 Luna');
+  // Another tool and back: the moved level is what Codex remembers.
+  userClick(tool('Grok'));
+  userClick(tool('Codex'));
+  assert.deepEqual(levels(), ALL.slice(0, 6));
+  assert.deepEqual((await launch())?.args, [
+    '-m', 'gpt-6-luna', '-a', 'on-request', '-s', 'read-only', '-c', 'model_reasoning_effort=max',
+  ]);
+});
+
+test('Codex: a model remembered from the last open still limits the levels offered', async () => {
+  await openReady({});
+  userClick(tool('Codex'));
+  pickByLabel(byName('model'), 'GPT-5.5');
+  await launch();
+  await openReady({});
+  userClick(tool('Codex'));
+  assert.equal(byName('model').value, 'gpt-5.5');
+  assert.equal(byName('effort').value, 'default');
+  assert.equal(byName('effort').options.at(-1)?.textContent, 'Extra high');
+});
+
 test('B5 Terminal: the Zsh and Command Prompt cards spawn their argv byte for byte', async () => {
   await openReady({});
   userClick(tool('Terminal'));
@@ -468,7 +518,7 @@ test('B5 Start from: choosing a conversation emits --resume <id> and presets the
   assert.deepEqual(await launch(), {
     projectId: 'p1',
     command: 'claude',
-    args: ['--model', 'claude-opus-5-5', '--permission-mode', 'manual', '--resume', 'conv-a'],
+    args: ['--model', 'claude-opus-5-6', '--permission-mode', 'manual', '--resume', 'conv-a'],
     title: 'auth refactor',
     cols: 120,
     rows: 40,
@@ -497,7 +547,7 @@ test('B5 Start from: switching project re-filters the list and falls back to a f
   pickByLabel(byName('project'), 'other');
   assert.deepEqual(startOpts().map(([v]) => v), ['fresh', 'continue', 'c-p2']);
   assert.equal(byName('start').value, 'fresh', 'never silently a DIFFERENT conversation');
-  assert.deepEqual((await launch())?.args, ['--model', 'claude-opus-5-5', '--permission-mode', 'manual']);
+  assert.deepEqual((await launch())?.args, ['--model', 'claude-opus-5-6', '--permission-mode', 'manual']);
 });
 
 test('B5 Start from: with no project selected, only the entries that ran in the HOME folder are offered', async () => {
@@ -555,7 +605,7 @@ test('B5: the reopened dialog never silently resumes — Start from is fresh aga
   L.openLaunchDialog();
   await settle();
   assert.equal(byName('start').value, 'fresh');
-  assert.deepEqual((await launch())?.args, ['--model', 'claude-opus-5-5', '--permission-mode', 'manual']);
+  assert.deepEqual((await launch())?.args, ['--model', 'claude-opus-5-6', '--permission-mode', 'manual']);
 });
 
 test('B5 copy rule: no flag, subcommand or CLI value is visible anywhere in the dialog', async () => {

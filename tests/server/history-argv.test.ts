@@ -143,6 +143,13 @@ test('resumeSpawn: --resume for a pinned conversation, --continue for claude wit
     resumeSpawn({ id: 'app-session-id', conversation: false, command: 'bash', args: ['-c', 'sleep 1'] }),
     { command: 'bash', args: ['-c', 'sleep 1'] },
   );
+  // A Codex row is relaunched with the argv it was started with, also when the
+  // New session dialog no longer offers its model or level.
+  const codex = ['-m', 'gpt-5.4', '-a', 'on-request', '-s', 'read-only', '-c', 'model_reasoning_effort=minimal'];
+  assert.deepEqual(resumeSpawn({ id: 'app-session-id', conversation: false, command: 'codex', args: codex }), {
+    command: 'codex',
+    args: codex,
+  });
   // D5: a resume carries whatever mode flag the session was started with —
   // `manual` (since D5), `default` (hand-typed), or none (older sessions) —
   // byte for byte; nothing is added, stripped or translated.

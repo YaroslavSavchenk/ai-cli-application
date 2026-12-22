@@ -30,7 +30,7 @@ export type PrefField = keyof ClaudeChoice;
 /** The stored preferences a project carries. */
 type ProjectPrefs = Pick<Project, 'defaultModel' | 'defaultPerm' | 'defaultMode' | 'defaultEffort'>;
 
-/** A project's preferences as Claude Code values; none = the fallbacks (Opus 5.5, Always ask, Default). */
+/** A project's preferences as Claude Code values; none = the fallbacks (Opus 5.6, Always ask, Default). */
 export function projectChoice(p: ProjectPrefs | undefined): ClaudeChoice {
   return {
     model: resolveModel(p?.defaultModel),

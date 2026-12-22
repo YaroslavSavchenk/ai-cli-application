@@ -50,7 +50,7 @@ test('prefValuesOf: nothing stored shows No preference everywhere', () => {
 });
 
 test('prefValuesOf: a bare alias shows as the model it launches; an id outside the pool shows No preference', () => {
-  assert.equal(prefValuesOf({ ...P, defaultModel: 'opus' }).model, 'claude-opus-5-5');
+  assert.equal(prefValuesOf({ ...P, defaultModel: 'opus' }).model, 'claude-opus-5-6');
   assert.equal(prefValuesOf({ ...P, defaultModel: 'claude-opus-4-1' }).model, 'claude-opus-4-1');
   assert.equal(prefValuesOf({ ...P, defaultModel: 'claude-opus-9' }).model, '');
 });

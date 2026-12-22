@@ -128,11 +128,11 @@ test('B12: every Tool card holds its tool’s real logo in the tile — one per 
   }
 });
 
-test('defaults: an untouched dialog sends exactly `claude --model claude-opus-5-5 --permission-mode manual` for the project, no title', async () => {
+test('defaults: an untouched dialog sends exactly `claude --model claude-opus-5-6 --permission-mode manual` for the project, no title', async () => {
   openWith([PROJ]);
   userClick(tool('Claude Code'));
   const post = await launch();
-  assert.deepEqual(post, { projectId: 'p1', command: 'claude', args: ['--model', 'claude-opus-5-5', '--permission-mode', 'manual'], cols: 120, rows: 40 });
+  assert.deepEqual(post, { projectId: 'p1', command: 'claude', args: ['--model', 'claude-opus-5-6', '--permission-mode', 'manual'], cols: 120, rows: 40 });
   assert.equal(L.isLaunchDialogOpen(), false, 'a successful launch closes the dialog');
   assert.deepEqual(H.upserted.at(-1), 'sess-' + H.posts.length, 'the new session gets its tab');
 });
@@ -145,7 +145,7 @@ test('the selects SHOW labels and SEND values: every option is (vocabulary id, t
   assert.deepEqual(opts('start'), START_FROM.map((s) => [s.value, s.label]));
 });
 
-test('A4 contract through the DOM: all 768 claude states (model x permission card x effort x Start from) send the pre-A4 argv', async () => {
+test('A4 contract through the DOM: all 864 claude states (model x permission card x effort x Start from) send the pre-A4 argv', async () => {
   let n = 0;
   for (const m of MODELS) {
     for (const p of PERMS) {
@@ -168,18 +168,18 @@ test('A4 contract through the DOM: all 768 claude states (model x permission car
       }
     }
   }
-  assert.equal(n, 768, '16 models (D1, pool of 2026-11-24) x 4 cards x 6 efforts x 2 starts');
+  assert.equal(n, 864, '18 models (D1, pool of 2026-12-22) x 4 cards x 6 efforts x 2 starts');
 });
 
 test('A4 contract, spelled out: the hardest claude state and the two Start from choices, literal argv', async () => {
   openWith([PROJ]);
   userClick(tool('Claude Code'));
-  pickByLabel(byName('model'), 'Sonnet 5.5');
+  pickByLabel(byName('model'), 'Sonnet 5.6');
   userClick(permCard('Auto edits'));
   pickByLabel(byName('effort'), 'Extra high');
   pickByLabel(byName('start'), 'The last conversation in this project');
   assert.deepEqual((await launch())?.args, [
-    '--model', 'claude-sonnet-5-5', '--permission-mode', 'acceptEdits', '--effort', 'xhigh', '--continue',
+    '--model', 'claude-sonnet-5-6', '--permission-mode', 'acceptEdits', '--effort', 'xhigh', '--continue',
   ]);
   openWith([PROJ]);
   userClick(tool('Claude Code'));
@@ -500,7 +500,7 @@ test('open(): Effort and Start from reset every open; kind, shell and command te
   L.openLaunchDialog();
   assert.equal(byName('effort').value, 'default');
   assert.equal(byName('start').value, 'fresh');
-  assert.deepEqual((await launch())?.args, ['--model', 'claude-opus-5-5', '--permission-mode', 'manual'], 'a reopened dialog never silently continues');
+  assert.deepEqual((await launch())?.args, ['--model', 'claude-opus-5-6', '--permission-mode', 'manual'], 'a reopened dialog never silently continues');
 
   openWith([PROJ]);
   userClick(tool('Other'));
@@ -533,7 +533,7 @@ test('project defaults: model and mode come from the selected project on open', 
   L.closeLaunchDialog();
   L.openLaunchDialog();
   assert.ok(checked(permCard('Always ask')));
-  assert.deepEqual((await launch())?.args, ['--model', 'claude-opus-5-5', '--permission-mode', 'manual']);
+  assert.deepEqual((await launch())?.args, ['--model', 'claude-opus-5-6', '--permission-mode', 'manual']);
 });
 
 test('project intent (drawer row +): back to Claude Code for THAT project, its defaults layered on', async () => {
@@ -544,7 +544,7 @@ test('project intent (drawer row +): back to Claude Code for THAT project, its d
   openWith([PROJ, P2], { projectId: 'p2' });
   assert.ok(checked(tool('Claude Code')), 'a stale Other cannot hijack a project launch');
   assert.equal(byName('project').value, 'p2');
-  assert.deepEqual(await launch(), { projectId: 'p2', command: 'claude', args: ['--model', 'claude-sonnet-5-5', '--permission-mode', 'manual'], cols: 120, rows: 40 });
+  assert.deepEqual(await launch(), { projectId: 'p2', command: 'claude', args: ['--model', 'claude-sonnet-5-6', '--permission-mode', 'manual'], cols: 120, rows: 40 });
 });
 
 test('a failed launch keeps the dialog open with the error, and Start session usable again', async () => {
@@ -613,7 +613,7 @@ test('no command preview: nothing in the rendered dialog spells the argv — bef
   };
   openWith([PROJ]);
   userClick(tool('Claude Code'));
-  pickByLabel(byName('model'), 'Sonnet 5.5');
+  pickByLabel(byName('model'), 'Sonnet 5.6');
   userClick(permCard('Auto edits'));
   pickByLabel(byName('effort'), 'Extra high');
   pickByLabel(byName('start'), 'The last conversation in this project');

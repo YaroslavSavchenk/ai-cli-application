@@ -52,18 +52,21 @@ export const AGENT_LABEL = 'Claude Code';
 
 /**
  * Claude Code's model pool (D1, `.claude/plans/nocturne/PLAN-D1.md`, user
- * 2026-10-13): pinned full ids, so `Opus 5.5` always launches
- * `claude-opus-5-5` and never whatever the alias points at next month. The
+ * 2026-10-13): pinned full ids, so `Opus 5.6` always launches
+ * `claude-opus-5-6` and never whatever the alias points at next month. The
  * newest of each family first, in this order, as plain options; every older
- * model the installed Claude Code knows (2.1.325 since v0.4.6; 2.1.287 at
- * D1) after them, under the "Older models" group (`older`). Ids and names are the CLI's own alias map
- * and model table. A new model = this list is updated (and `MODEL_ALIASES`).
+ * model the installed Claude Code knows (2.1.356 since 2026-12-22; 2.1.287 at
+ * D1) after them, newest version first, under the "Older models" group
+ * (`older`). Ids and names are the CLI's own alias map and model table. A new
+ * model = this list is updated (and `MODEL_ALIASES`).
  */
 export const CLAUDE_MODELS: readonly Choice[] = [
   { id: 'claude-fable-5-2', label: 'Fable 5.2' },
-  { id: 'claude-opus-5-5', label: 'Opus 5.5' },
-  { id: 'claude-sonnet-5-5', label: 'Sonnet 5.5' },
+  { id: 'claude-opus-5-6', label: 'Opus 5.6' },
+  { id: 'claude-sonnet-5-6', label: 'Sonnet 5.6' },
   { id: 'claude-haiku-5-5', label: 'Haiku 5.5' },
+  { id: 'claude-opus-5-5', label: 'Opus 5.5', older: true },
+  { id: 'claude-sonnet-5-5', label: 'Sonnet 5.5', older: true },
   { id: 'claude-fable-5-1', label: 'Fable 5.1', older: true },
   { id: 'claude-opus-5', label: 'Opus 5', older: true },
   { id: 'claude-sonnet-5', label: 'Sonnet 5', older: true },
@@ -80,10 +83,10 @@ export const CLAUDE_MODELS: readonly Choice[] = [
 
 /**
  * The model a Claude Code launch starts on when its project names none —
- * NAMED, not "the first entry" (Fable 5.2 heads the list). Before D1 the
- * fallback was the bare `opus`, which is this model: behaviour unchanged.
+ * NAMED, not "the first entry" (Fable 5.2 heads the list): the newest Opus,
+ * which is also what the bare `opus` alias resolves to below.
  */
-export const MODEL_FALLBACK = 'claude-opus-5-5';
+export const MODEL_FALLBACK = 'claude-opus-5-6';
 
 /**
  * The bare aliases every pre-D1 `projects.json` holds, read as today's newest
@@ -92,8 +95,8 @@ export const MODEL_FALLBACK = 'claude-opus-5-5';
  */
 const MODEL_ALIASES: ReadonlyMap<string, { id: string; label: string }> = new Map([
   ['fable', { id: 'claude-fable-5-2', label: 'Fable' }],
-  ['opus', { id: 'claude-opus-5-5', label: 'Opus' }],
-  ['sonnet', { id: 'claude-sonnet-5-5', label: 'Sonnet' }],
+  ['opus', { id: 'claude-opus-5-6', label: 'Opus' }],
+  ['sonnet', { id: 'claude-sonnet-5-6', label: 'Sonnet' }],
   ['haiku', { id: 'claude-haiku-5-5', label: 'Haiku' }],
 ]);
 
@@ -456,27 +459,64 @@ interface ToolVocab {
   readonly starts: readonly StartChoice[];
 }
 
-/** Codex model ids offered (OpenAI docs, 2026-09), newest first. */
+/**
+ * Codex model ids offered: the visible entries of Codex's own model catalog
+ * (`codex-rs/models-manager/models.json` at rust-v0.179.0, 2026-12-22), newest
+ * first. A model that leaves the catalog leaves this list and gets its name
+ * into `RETIRED_CODEX_LABELS`.
+ */
 const CODEX_MODELS: readonly Choice[] = [
   { id: 'default', label: 'Default' },
+  { id: 'gpt-6.3-astra', label: 'GPT-6.3 Astra' },
+  { id: 'gpt-6.2-sol', label: 'GPT-6.2 Sol' },
+  { id: 'gpt-6.2-astra', label: 'GPT-6.2 Astra' },
+  { id: 'gpt-6.1-terra', label: 'GPT-6.1 Terra' },
+  { id: 'gpt-6.1-sol', label: 'GPT-6.1 Sol' },
   { id: 'gpt-6-astra', label: 'GPT-6 Astra' },
+  { id: 'gpt-6-sol', label: 'GPT-6 Sol' },
+  { id: 'gpt-6-luna', label: 'GPT-6 Luna' },
   { id: 'gpt-5.6-sol', label: 'GPT-5.6 Sol' },
   { id: 'gpt-5.6-terra', label: 'GPT-5.6 Terra' },
   { id: 'gpt-5.6-luna', label: 'GPT-5.6 Luna' },
   { id: 'gpt-5.5', label: 'GPT-5.5' },
-  { id: 'gpt-5.4', label: 'GPT-5.4' },
-  { id: 'gpt-5.4-mini', label: 'GPT-5.4 Mini' },
 ];
 
-/** Codex reasoning levels. No `max`: the CLI has none. */
+/**
+ * Names for Codex models no longer offered. A history row or a running session
+ * keeps the argv it was launched with, and must not start reading a raw id.
+ */
+const RETIRED_CODEX_LABELS: readonly [string, string][] = [
+  ['gpt-5.4', 'GPT-5.4'],
+  ['gpt-5.4-mini', 'GPT-5.4 Mini'],
+];
+
+/**
+ * Codex reasoning levels, lowest first (`fitEffort` reads the order). No
+ * `minimal`: no listed model has it. `persistent` (GPT-6.3 Astra only) is left
+ * out on purpose.
+ */
 const CODEX_EFFORTS: readonly Choice[] = [
   { id: 'default', label: 'Default' },
-  { id: 'minimal', label: 'Minimal' },
   { id: 'low', label: 'Low' },
   { id: 'medium', label: 'Medium' },
   { id: 'high', label: 'High' },
   { id: 'xhigh', label: 'Extra high' },
+  { id: 'max', label: 'Max' },
+  { id: 'ultra', label: 'Ultra' },
 ];
+
+/**
+ * The levels a Codex model does NOT take, from the same catalog as
+ * `CODEX_MODELS`; a model not named here (and `Default`) takes them all. Such
+ * a pair is never offered or sent: by its source, Codex does not refuse it but
+ * silently runs another level (Ultra on GPT-6 Luna becomes Medium) or passes it
+ * on to the API as it is.
+ */
+const CODEX_MISSING_EFFORTS: ReadonlyMap<string, readonly string[]> = new Map([
+  ['gpt-6-luna', ['ultra']],
+  ['gpt-5.6-luna', ['ultra']],
+  ['gpt-5.5', ['max', 'ultra']],
+]);
 
 const GEMINI_MODELS: readonly Choice[] = [
   { id: 'auto', label: 'Auto' },
@@ -561,12 +601,14 @@ export const TOOLS: Record<AgentKind, ToolVocab> = {
  * EVERY model id any tool offers -> the word the dialog showed for it, built
  * from `TOOLS` so a table edit cannot leave the pane status bar or the sessions
  * drawer reading a raw CLI id (`gpt-6-astra`, `pro`, `grok-4.6`), plus Claude
- * Code's bare aliases (D1). Read through `modelLabel` only. An id two tables
- * share (`default`) carries the same label in both, and the sentinel ids never
- * reach argv anyway — both pinned by `tests/ui/ui-launch-args.test.ts`.
+ * Code's bare aliases (D1) and the Codex models no longer offered. Read through
+ * `modelLabel` only. An id two tables share (`default`) carries the same label
+ * in both, and the sentinel ids never reach argv anyway — both pinned by
+ * `tests/ui/ui-launch-args.test.ts`.
  */
 const MODEL_LABELS: ReadonlyMap<string, string> = new Map([
   ...Object.values(TOOLS).flatMap((v) => v.models.map((m): [string, string] => [m.id, m.label])),
+  ...RETIRED_CODEX_LABELS,
   ...[...MODEL_ALIASES].map(([alias, a]): [string, string] => [alias, a.label]),
 ]);
 
@@ -578,6 +620,26 @@ export function isToolModel(kind: AgentKind, v: unknown): boolean {
 /** True when `v` is one of the tool's effort ids. */
 export function isToolEffort(kind: AgentKind, v: unknown): boolean {
   return typeof v === 'string' && TOOLS[kind].efforts.some((e) => e.id === v);
+}
+
+/** The effort levels ONE model of a tool takes: the tool's list, minus what a Codex model lacks. */
+export function effortsFor(kind: AgentKind, model: string): readonly Choice[] {
+  const missing = kind === 'codex' ? CODEX_MISSING_EFFORTS.get(model) : undefined;
+  const all = TOOLS[kind].efforts;
+  return missing === undefined ? all : all.filter((e) => !missing.includes(e.id));
+}
+
+/**
+ * The level that goes with a model: the wanted one when the model takes it,
+ * else the highest it does take (Ultra on GPT-6 Luna -> Max). A value that is
+ * no level of this tool at all is its `Default`. The effort select and the
+ * Codex argv both read this, so they cannot disagree.
+ */
+export function fitEffort(kind: AgentKind, model: string, wanted: string): string {
+  if (!isToolEffort(kind, wanted)) return TOOLS[kind].effortNone;
+  const offered = effortsFor(kind, model);
+  if (offered.some((e) => e.id === wanted)) return wanted;
+  return offered.at(-1)?.id ?? TOOLS[kind].effortNone;
 }
 
 /** True when `v` is one of the tool's fixed start-from values. */
@@ -631,9 +693,8 @@ export function composeCodexArgs(
   const args: string[] = [];
   if (model !== TOOLS.codex.modelNone && isToolModel('codex', model)) args.push('-m', model);
   args.push(...CODEX_PERM_ARGS[perm]);
-  if (effort !== TOOLS.codex.effortNone && isToolEffort('codex', effort)) {
-    args.push('-c', `model_reasoning_effort=${effort}`);
-  }
+  const level = fitEffort('codex', model, effort);
+  if (level !== TOOLS.codex.effortNone) args.push('-c', `model_reasoning_effort=${level}`);
   if (start === 'last') args.push('resume', '--last');
   else if (start === 'pick') args.push('resume');
   return args;
@@ -839,7 +900,7 @@ export function isEffort(v: unknown): v is Effort {
 
 /**
  * A stored model preference -> the pool id it means: a pool id is itself, a
- * bare alias is today's newest of its family (`opus` -> `claude-opus-5-5`),
+ * bare alias is today's newest of its family (`opus` -> `claude-opus-5-6`),
  * and anything else (absent, unknown, a retired id) falls back to
  * `MODEL_FALLBACK`. The per-launch choice always beats it — the launch dialog
  * layers this under what the user changed by hand (`launch-prefs-model.ts`).

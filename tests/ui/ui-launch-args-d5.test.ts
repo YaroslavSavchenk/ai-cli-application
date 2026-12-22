@@ -29,23 +29,23 @@ import { AGENT_KINDS, composeArgs, composeSpawn, resolvePerm } from '../../web/s
 import { form } from '../helpers/ui-launch-args-fixture.ts';
 
 test('Always ask: Claude Code gets `--permission-mode manual`, right after the model', () => {
-  assert.deepEqual(composeArgs('claude-opus-5-5', 'default', false, 'default'), [
+  assert.deepEqual(composeArgs('claude-opus-5-6', 'default', false, 'default'), [
     '--model',
-    'claude-opus-5-5',
+    'claude-opus-5-6',
     '--permission-mode',
     'manual',
   ]);
   assert.deepEqual(composeSpawn(form({ kind: 'claude', perm: 'default', effort: 'low', continueLast: true })), {
     command: 'claude',
-    args: ['--model', 'claude-opus-5-5', '--permission-mode', 'manual', '--effort', 'low', '--continue'],
+    args: ['--model', 'claude-opus-5-6', '--permission-mode', 'manual', '--effort', 'low', '--continue'],
   });
 });
 
 test('the other three modes reach the CLI under their own names', () => {
   for (const mode of ['acceptEdits', 'plan', 'bypassPermissions'] as const) {
-    assert.deepEqual(composeArgs('claude-opus-5-5', mode, false, 'default'), [
+    assert.deepEqual(composeArgs('claude-opus-5-6', mode, false, 'default'), [
       '--model',
-      'claude-opus-5-5',
+      'claude-opus-5-6',
       '--permission-mode',
       mode,
     ]);
@@ -79,7 +79,7 @@ test('a project preference of Always ask stays `default` inside the app and laun
   ] as const) {
     const perm = resolvePerm(defaultPerm, defaultMode);
     assert.equal(perm, 'default', `${defaultPerm}/${defaultMode}: no migration, the stored value is unchanged`);
-    assert.deepEqual(composeSpawn(form({ perm }))?.args, ['--model', 'claude-opus-5-5', '--permission-mode', 'manual']);
+    assert.deepEqual(composeSpawn(form({ perm }))?.args, ['--model', 'claude-opus-5-6', '--permission-mode', 'manual']);
   }
 });
 
@@ -98,8 +98,8 @@ test('the pane Mode readout: `manual`, an explicit `default` and no flag all rea
   assert.deepEqual(permFromArgs(['--permission-mode', 'default']), permFromArgs([]));
   assert.deepEqual(permFromArgs(['--permission-mode=default']), permFromArgs([]));
   assert.deepEqual(
-    permFromArgs(['--model', 'claude-opus-5-5', '--permission-mode', 'manual', '--continue']),
-    permFromArgs(['--model', 'claude-opus-5-5', '--continue']),
+    permFromArgs(['--model', 'claude-opus-5-6', '--permission-mode', 'manual', '--continue']),
+    permFromArgs(['--model', 'claude-opus-5-6', '--continue']),
     'an old session (no flag) and a D5 one read the same',
   );
   // Non-vacuity: a mode that IS shown still is, and an unknown one is verbatim.

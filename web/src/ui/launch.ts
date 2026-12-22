@@ -75,6 +75,8 @@ import {
   TOOL_CARDS,
   composeSpawn,
   continueFromStart,
+  effortsFor,
+  fitEffort,
   isAgentKind,
   isEffort,
   isStartFrom,
@@ -373,6 +375,18 @@ export function initLaunchDialog(modalHost: HTMLElement): void {
   }
 
   /**
+   * The effort select offers what the chosen MODEL takes; a level it lacks
+   * becomes the highest it has, and that is what is remembered (switching back
+   * does not restore it). Refilled in place, so focus stays where it is.
+   */
+  function fillEfforts(agent: AgentKind): void {
+    const held = chosen[agent];
+    held.effort = fitEffort(agent, held.model, held.effort);
+    fillChoices(effortSel, effortsFor(agent, held.model));
+    effortSel.value = held.effort;
+  }
+
+  /**
    * Point the one agent control set at ONE tool's vocabulary: its models, its
    * effort levels (none = the control leaves the form), which permission cards
    * it cannot be told from here, and its Start from options. Every value comes
@@ -407,16 +421,7 @@ export function initLaunchDialog(modalHost: HTMLElement): void {
     // With only one control left the row stops being a pair, or Model would sit
     // in half a dialog beside a hole.
     modelEffort.classList.toggle('is-one', !hasEffort);
-    if (hasEffort) {
-      fillChoices(effortSel, v.efforts);
-      effortSel.value = chosen[agent].effort;
-      if (effortSel.value !== chosen[agent].effort) {
-        chosen[agent].effort = v.effortNone;
-        effortSel.value = v.effortNone;
-      }
-    } else {
-      effortSel.replaceChildren();
-    }
+    fillEfforts(agent);
 
     permCards.setInert(new Map(v.inertPerms.map((p) => [p.mode, p.hint])));
     // A mode this tool cannot be told is not a mode it silently keeps.
@@ -702,7 +707,9 @@ export function initLaunchDialog(modalHost: HTMLElement): void {
   // shows what was chosen rather than what the last tool happened to hold.
   modelSel.addEventListener('change', () => {
     if (kind === 'claude') byHand.add('model');
-    if (isAgentKind(kind)) chosen[kind].model = modelSel.value;
+    if (!isAgentKind(kind)) return;
+    chosen[kind].model = modelSel.value;
+    fillEfforts(kind);
   });
   effortSel.addEventListener('change', () => {
     if (kind === 'claude') byHand.add('effort');

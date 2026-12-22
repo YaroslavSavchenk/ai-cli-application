@@ -70,7 +70,7 @@ export const NO_PREFS: PrefValues = { model: '', perm: '', effort: '' };
 
 /**
  * A stored project -> what its selects show. A bare alias shows as the model
- * it launches (`opus` -> Opus 5.5); an id outside the pool shows No preference,
+ * it launches (`opus` -> Opus 5.6); an id outside the pool shows No preference,
  * which is what it does (it falls back like no preference at all). The legacy
  * `skip-permissions` shows as No prompts — `defaultPerm` wins when both exist.
  * Every value is one of its select's choices (a hand-edited unknown value shows

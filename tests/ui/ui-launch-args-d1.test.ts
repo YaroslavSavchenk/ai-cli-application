@@ -2,7 +2,7 @@
  * `web/src/ui/launch-args.ts` — Claude Code's model pool and the project
  * preference resolvers, part D1 (`.claude/plans/nocturne/PLAN-D1.md`):
  * the pinned ids in their order and groups, the bare-alias map every pre-D1
- * `projects.json` relies on, the NAMED fallback (Opus 5.5), the byte-exact
+ * `projects.json` relies on, the NAMED fallback (Opus 5.6), the byte-exact
  * argv, and the `defaultPerm` / `defaultEffort` tiers over the legacy
  * `defaultMode`.
  *
@@ -12,8 +12,8 @@
  * to the wrong family, launches a different model than the select showed —
  * silently, because the screen only ever shows labels.
  *
- * NOT claimed: that Claude Code 2.1.287 accepts every id (checked against its
- * binary when the spec was written; the user's DEV check launches one), and
+ * NOT claimed: that the installed Claude Code accepts every id (checked against
+ * its binary when the pool changes; the user's DEV check launches one), and
  * the select rendering (`ui-launch-dialog-d1.test.ts`).
  */
 import { test } from 'node:test';
@@ -31,6 +31,7 @@ import {
   resolveModel,
   resolvePerm,
 } from '../../web/src/ui/launch-args.ts';
+import { projectChoice } from '../../web/src/ui/launch-prefs-model.ts';
 import { form } from '../helpers/ui-launch-args-fixture.ts';
 
 test('the pool: the newest four first, in the decided order, as plain options', () => {
@@ -38,8 +39,8 @@ test('the pool: the newest four first, in the decided order, as plain options', 
     CLAUDE_MODELS.filter((m) => m.older !== true).map((m) => [m.id, m.label]),
     [
       ['claude-fable-5-2', 'Fable 5.2'],
-      ['claude-opus-5-5', 'Opus 5.5'],
-      ['claude-sonnet-5-5', 'Sonnet 5.5'],
+      ['claude-opus-5-6', 'Opus 5.6'],
+      ['claude-sonnet-5-6', 'Sonnet 5.6'],
       ['claude-haiku-5-5', 'Haiku 5.5'],
     ],
   );
@@ -54,6 +55,8 @@ test('the pool: every older model the installed Claude Code knows, after the new
   assert.deepEqual(
     CLAUDE_MODELS.slice(4).map((m) => [m.id, m.label, m.older]),
     [
+      ['claude-opus-5-5', 'Opus 5.5', true],
+      ['claude-sonnet-5-5', 'Sonnet 5.5', true],
       ['claude-fable-5-1', 'Fable 5.1', true],
       ['claude-opus-5', 'Opus 5', true],
       ['claude-sonnet-5', 'Sonnet 5', true],
@@ -80,18 +83,18 @@ test('only Claude Code has an Older group: the other tools keep flat lists', () 
   assert.equal(TOOLS.claude.models, CLAUDE_MODELS);
 });
 
-test('the fallback is NAMED Opus 5.5, not "the first entry" (Fable 5.2 heads the list)', () => {
-  assert.equal(MODEL_FALLBACK, 'claude-opus-5-5');
+test('the fallback is NAMED Opus 5.6, not "the first entry" (Fable 5.2 heads the list)', () => {
+  assert.equal(MODEL_FALLBACK, 'claude-opus-5-6');
   assert.notEqual(CLAUDE_MODELS[0]?.id, MODEL_FALLBACK, 'non-vacuity: the first entry is another model');
   assert.equal(TOOLS.claude.modelStart, MODEL_FALLBACK, 'the select starts on it');
-  assert.equal(resolveModel(undefined), 'claude-opus-5-5');
+  assert.equal(resolveModel(undefined), 'claude-opus-5-6');
 });
 
 test('a stored bare alias resolves to today’s newest of its family', () => {
   const want: [string, string][] = [
     ['fable', 'claude-fable-5-2'],
-    ['opus', 'claude-opus-5-5'],
-    ['sonnet', 'claude-sonnet-5-5'],
+    ['opus', 'claude-opus-5-6'],
+    ['sonnet', 'claude-sonnet-5-6'],
     ['haiku', 'claude-haiku-5-5'],
   ];
   for (const [alias, id] of want) {
@@ -101,24 +104,32 @@ test('a stored bare alias resolves to today’s newest of its family', () => {
   }
 });
 
-test('a pool id is itself; an unknown id falls back to Opus 5.5 (and is no pool model)', () => {
+test('a pool id is itself; an unknown id falls back to Opus 5.6 (and is no pool model)', () => {
   for (const m of CLAUDE_MODELS) assert.equal(resolveModel(m.id), m.id, m.id);
   for (const odd of ['claude-opus-9', 'Opus', 'OPUS', 'opus ', '', 'toString', '__proto__']) {
-    assert.equal(resolveModel(odd), 'claude-opus-5-5', JSON.stringify(odd));
+    assert.equal(resolveModel(odd), 'claude-opus-5-6', JSON.stringify(odd));
     assert.equal(poolModel(odd), undefined, JSON.stringify(odd));
   }
   assert.equal(poolModel(undefined), undefined);
 });
 
-test('argv: Opus 5.5 launches exactly `claude --model claude-opus-5-5 --permission-mode manual`, byte for byte', () => {
-  assert.deepEqual(composeSpawn(form({ model: 'claude-opus-5-5' })), {
+test('argv: Opus 5.6 launches exactly `claude --model claude-opus-5-6 --permission-mode manual`, byte for byte', () => {
+  assert.deepEqual(composeSpawn(form({ model: 'claude-opus-5-6' })), {
     command: 'claude',
-    args: ['--model', 'claude-opus-5-5', '--permission-mode', 'manual'],
+    args: ['--model', 'claude-opus-5-6', '--permission-mode', 'manual'],
   });
   assert.deepEqual(composeSpawn(form({ model: 'claude-opus-4-8', perm: 'plan', effort: 'high' })), {
     command: 'claude',
     args: ['--model', 'claude-opus-4-8', '--permission-mode', 'plan', '--effort', 'high'],
   });
+});
+
+test('a project that stored the full id of the previous Opus or Sonnet keeps launching exactly that', () => {
+  for (const id of ['claude-opus-5-5', 'claude-sonnet-5-5']) {
+    const model = projectChoice({ defaultModel: id }).model;
+    assert.equal(model, id, 'a pinned id never moves along with its alias');
+    assert.deepEqual(composeSpawn(form({ model }))?.args, ['--model', id, '--permission-mode', 'manual']);
+  }
 });
 
 test('labels: every pool id reads as its name, and the bare aliases of old history rows still read as a word', () => {

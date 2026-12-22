@@ -183,7 +183,7 @@ interface ItemRow {
 }
 
 const ITEM_ROWS: ItemRow[] = [
-  { key: 'model', label: 'Model', sample: 'Opus 5.5' },
+  { key: 'model', label: 'Model', sample: 'Opus 5.6' },
   {
     key: 'mode',
     label: 'Permission mode',
