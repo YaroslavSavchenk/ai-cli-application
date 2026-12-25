@@ -80,6 +80,14 @@ export function claudePermissionFromFlag(v: string): ClaudePermissionMode | unde
 }
 
 /**
+ * Nocturne D10 (.claude/plans/nocturne/PLAN-D10.md): the Claude Code flag that
+ * starts an interactive session with Remote Control on (`/rc`). Injected by the
+ * server alone, WITHOUT its optional name and as the last token: a word behind
+ * it would be read as that name.
+ */
+export const REMOTE_CONTROL_FLAG = '--remote-control';
+
+/**
  * A project as stored in projects.json in the data dir
  * (~/.ai-session-manager/ by default, overridable via AI_SM_DATA_DIR).
  * The UI shows `name`, never `path`.
@@ -346,7 +354,7 @@ export interface HistoryEntry {
   /**
    * The base argv resume re-uses: the client's own args with any
    * `--session-id <v>`, `--resume <v>`, `-r <v>`, `--continue`, `-c` removed
-   * and never the injected `--settings`/`--session-id`. Resume appends
+   * and never the injected `--settings`/`--session-id`/`--remote-control`. Resume appends
    * `--resume <id>` (conversation) or `--continue` (claude without one).
    */
   args: string[];
@@ -359,6 +367,13 @@ export interface HistoryEntry {
   ended: SessionEnd | null;
   /** Present when the latest launch's PTY exited on its own (reason 'exit'). */
   exitCode?: number;
+  /**
+   * Nocturne D10: the user's own Remote Control choice for this claude
+   * session, kept only when it differed from the setting at that launch (or
+   * repeated the choice this entry already held).
+   * Absent = every resume follows the setting as it is then.
+   */
+  remoteControl?: boolean;
 }
 
 /** POST /api/history/:id/resume request body: the pane size for the new PTY. */
@@ -556,6 +571,13 @@ export interface CreateSessionRequest {
   title?: string;
   cols: number;
   rows: number;
+  /**
+   * Nocturne D10: what the New session dialog's Remote Control switch showed;
+   * the server starts THIS claude session exactly so (it injects
+   * REMOTE_CONTROL_FLAG, never the browser). Absent = started as `args` say
+   * (a typed command). Anything but a boolean is a 400.
+   */
+  remoteControl?: boolean;
 }
 
 // GET /api/projects -> Project[]

@@ -132,7 +132,7 @@ test('defaults: an untouched dialog sends exactly `claude --model claude-opus-5-
   openWith([PROJ]);
   userClick(tool('Claude Code'));
   const post = await launch();
-  assert.deepEqual(post, { projectId: 'p1', command: 'claude', args: ['--model', 'claude-opus-5-6', '--permission-mode', 'manual'], cols: 120, rows: 40 });
+  assert.deepEqual(post, { projectId: 'p1', command: 'claude', args: ['--model', 'claude-opus-5-6', '--permission-mode', 'manual'], cols: 120, rows: 40, remoteControl: false });
   assert.equal(L.isLaunchDialogOpen(), false, 'a successful launch closes the dialog');
   assert.deepEqual(H.upserted.at(-1), 'sess-' + H.posts.length, 'the new session gets its tab');
 });
@@ -160,7 +160,7 @@ test('A4 contract through the DOM: all 864 claude states (model x permission car
           const post = await launch();
           assert.deepEqual(
             post,
-            { projectId: 'p1', command: 'claude', args: preA4(m, p.mode, e, s.value === 'continue'), cols: 120, rows: 40 },
+            { projectId: 'p1', command: 'claude', args: preA4(m, p.mode, e, s.value === 'continue'), cols: 120, rows: 40, remoteControl: false },
             `${m}/${p.mode}/${e}/${s.value}`,
           );
           n++;
@@ -544,7 +544,7 @@ test('project intent (drawer row +): back to Claude Code for THAT project, its d
   openWith([PROJ, P2], { projectId: 'p2' });
   assert.ok(checked(tool('Claude Code')), 'a stale Other cannot hijack a project launch');
   assert.equal(byName('project').value, 'p2');
-  assert.deepEqual(await launch(), { projectId: 'p2', command: 'claude', args: ['--model', 'claude-sonnet-5-6', '--permission-mode', 'manual'], cols: 120, rows: 40 });
+  assert.deepEqual(await launch(), { projectId: 'p2', command: 'claude', args: ['--model', 'claude-sonnet-5-6', '--permission-mode', 'manual'], cols: 120, rows: 40, remoteControl: false });
 });
 
 test('a failed launch keeps the dialog open with the error, and Start session usable again', async () => {

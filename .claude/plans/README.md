@@ -109,6 +109,7 @@ Part specs, `nocturne/`:
 - `PLAN-D7.md` — the media viewer: images, video and PDF as a viewer tab in the editor pane, SVG with Edit as text, an image that follows the file on disk
 - `PLAN-D8.md` — the mascot steps back (slides behind the screen edge) while the app is the active window, peeks out again when you leave
 - `PLAN-D9.md` — sessions survive an update: a pty-host process keeps the terminals and the restarted backend re-attaches (P1–P5)
+- `PLAN-D10.md` — Remote Control (`/rc`) on by itself: a switch in Settings, a choice per session in New session
 
 Part specs, `quality/`:
 

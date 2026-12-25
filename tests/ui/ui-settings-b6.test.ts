@@ -5,11 +5,11 @@
  *   Preferences -> Tools     which cards the New session dialog offers (D1),
  *                            with the floor: the last visible card cannot be
  *                            hidden, and the refusal is said in place.
- *   Preferences -> Defaults  the three behaviour toggles (D2 dropped the
- *                            fourth), each writing the whole `behaviour` bag
+ *   Preferences -> Defaults  the behaviour toggles (D2 dropped the v3
+ *                            fourth; D10 added one), each writing the whole `behaviour` bag
  *                            and flipping back when the write fails — and,
  *                            since Nocturne C1, the `Peek mascot` row that
- *                            took the fourth place, writing `mascot`.
+ *                            took that place, writing `mascot`.
  *   Background service       `Check for updates` asks the backend NOW (D4),
  *                            says one of four sentences, offers `Update` when
  *                            a release is waiting, and then re-reads the
@@ -359,23 +359,24 @@ test('a tools write that fails puts the card back', async () => {
 const MASCOT_CAPTION =
   'A small Claude peeks in at the edge of your screen when a session is done or asks you something.';
 
-/** The four captions, in the order the page draws them. */
+/** The captions, in the order the page draws them. */
 const DEFAULT_CAPTIONS = [
   'The files, folders and views you left open come back the next time the app starts; sessions never survive a restart.',
   'Every button that ends a session asks once before it does.',
   'A terminal jumps to its newest output even when you have scrolled up.',
+  'New and resumed Claude Code sessions can also be followed and steered from claude.ai and the Claude app; the conversation is then also stored on Anthropic’s servers. Needs a Claude account, not an API key.',
   MASCOT_CAPTION,
 ];
 
-test('the Defaults block is three behaviour rows and the mascot row, a caption each, at their factory values', async () => {
+test('the Defaults block is four behaviour rows and the mascot row, a caption each, at their factory values', async () => {
   await openOn('Preferences');
   const p = page('prefs');
   assert.deepEqual(textsOf(p, 'sg-sub'), ['API keys', 'Tools', 'Defaults']);
-  const labels = ['Reopen tabs on start', 'Confirm before ending a session', 'Follow output'];
+  const labels = ['Reopen tabs on start', 'Confirm before ending a session', 'Follow output', 'Remote Control'];
   assert.deepEqual(
     labels.map((l) => pressed(row('prefs', l))),
-    [true, true, false],
-    'factory: reopen on, confirm on, follow off',
+    [true, true, false, false],
+    'factory: reopen on, confirm on, follow off, Remote Control off',
   );
   for (const l of labels) assert.equal(row('prefs', l).disabled, false, `${l} is live since B6`);
   // D2: the notifications row never came back under that name — C1's
@@ -398,14 +399,14 @@ test('a Defaults toggle writes every member of the behaviour bag, and the row fo
   await settle();
   assert.equal(getBehaviour().followOutput, true);
   assert.deepEqual(lastWrite().patch, {
-    behaviour: { reopenTabs: true, confirmEnd: true, followOutput: true },
+    behaviour: { reopenTabs: true, confirmEnd: true, followOutput: true, remoteControl: false },
   });
   assert.equal(pressed(row('prefs', 'Follow output')), true);
 
   row('prefs', 'Reopen tabs on start').click();
   await settle();
   assert.deepEqual(lastWrite().patch, {
-    behaviour: { reopenTabs: false, confirmEnd: true, followOutput: true },
+    behaviour: { reopenTabs: false, confirmEnd: true, followOutput: true, remoteControl: false },
   });
   assert.equal(pressed(row('prefs', 'Reopen tabs on start')), false);
 });

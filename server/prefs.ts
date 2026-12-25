@@ -1,11 +1,13 @@
 /**
- * Prefs store: prefs.json in the data dir — an OPAQUE preferences bag the
- * server never interprets. Any JSON object PUT by the client is stored
- * verbatim (validation of shape/size happens in api.ts before it reaches
- * this store), so a future settings panel can add keys without a
- * server-side schema change. Loaded on startup, saved atomically (mode
- * 0600) on every PUT. Missing/corrupt file -> empty object, never a crash
- * (same tolerance as ProjectStore for projects.json).
+ * Prefs store: prefs.json in the data dir — an OPAQUE preferences bag this
+ * store never interprets (one reader does look inside: starting or resuming a
+ * claude session reads `behaviour.remoteControl`, server/conversation.ts, D10).
+ * Any JSON object PUT by the client is stored verbatim (validation of
+ * shape/size happens in api.ts before it reaches this store), so a future
+ * settings panel can add keys without a server-side schema change. Loaded on
+ * startup, saved atomically (mode 0600) on every PUT. Missing/corrupt file ->
+ * empty object, never a crash (same tolerance as ProjectStore for
+ * projects.json).
  */
 import type { UiPrefs } from '../shared/protocol.ts';
 import { atomicWriteFile, readSmallRegularFile, setAsideRefused } from './config.ts';
@@ -63,8 +65,9 @@ export class PrefsStore {
       const parsed = plainObject(JSON.parse(raw) as unknown);
       if (parsed === undefined) throw new Error('prefs.json is not an object');
       this.#prefs = parsed as UiPrefs;
-      // KEYS ONLY, never values: prefs is an opaque bag the server does not
-      // interpret, so its contents are not ours to write into the log.
+      // KEYS ONLY, never values: the bag is the client's and opaque to this
+      // store (the server reads one member, `behaviour.remoteControl`, D10),
+      // so its contents are not ours to write into the log.
       this.#flog('debug', `loaded ${Object.keys(this.#prefs).length} pref keys from ${this.#file}`);
     } catch (err) {
       // errorStackOnly, NOT describeError: this file is written from a request

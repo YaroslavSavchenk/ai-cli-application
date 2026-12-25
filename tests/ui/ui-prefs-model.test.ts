@@ -8,7 +8,7 @@
  * fully-resolved value — a wrong type is not an error to report, it is a key
  * that lands on its factory default. Two invariants have teeth beyond that:
  *
- *   - the toggles are always all three, so no consumer ever branches on
+ *   - the toggles are always all four, so no consumer ever branches on
  *     `undefined` (the doors read them on every click, the terminal on every
  *     write);
  *   - at least one tool card is always visible, so a hand-edited bag can never
@@ -40,13 +40,13 @@ import { TOOL_CARDS } from '../../web/src/ui/launch-args.ts';
 const IDS = TOOL_CARDS.map((c) => c.id);
 
 /** The factory set, spelled out here so a silent flip of a default fails. */
-const FACTORY = { reopenTabs: true, confirmEnd: true, followOutput: false };
+const FACTORY = { reopenTabs: true, confirmEnd: true, followOutput: false, remoteControl: false };
 
 // ---------------------------------------------------------------------------
 // Behaviour toggles
 // ---------------------------------------------------------------------------
 
-test('the factory set is reopen on, confirm on, follow off — and it is handed out BY VALUE', () => {
+test('the factory set is reopen on, confirm on, follow off, Remote Control off — and it is handed out BY VALUE', () => {
   assert.deepEqual(behaviourDefaults(), FACTORY);
   const a = behaviourDefaults();
   a.confirmEnd = false;
@@ -64,23 +64,31 @@ test('clampBehaviour: a hostile bag lands on the factory defaults, key by key', 
   assert.deepEqual(clampBehaviour({ followOutput: true }), { ...FACTORY, followOutput: true });
   assert.deepEqual(
     clampBehaviour({ reopenTabs: false, confirmEnd: false, followOutput: true, theme: 'dark' }),
-    { reopenTabs: false, confirmEnd: false, followOutput: true },
+    { reopenTabs: false, confirmEnd: false, followOutput: true, remoteControl: false },
     'an unknown key is dropped, the known ones are kept',
   );
 });
 
-test('init/get/set: the store is seeded from the bag and always answers all three keys', () => {
+test('init/get/set: the store is seeded from the bag and always answers all four keys', () => {
   initBehaviour({ reopenTabs: false, followOutput: true });
-  assert.deepEqual(getBehaviour(), { reopenTabs: false, confirmEnd: true, followOutput: true });
+  assert.deepEqual(getBehaviour(), { ...FACTORY, reopenTabs: false, followOutput: true });
   // A partial write is a full state: the keys it does not name go back to
   // their defaults, because the panel always sends the whole set.
   setBehaviour({ confirmEnd: false });
-  assert.deepEqual(getBehaviour(), { reopenTabs: true, confirmEnd: false, followOutput: false });
+  assert.deepEqual(getBehaviour(), { ...FACTORY, confirmEnd: false });
   initBehaviour('nonsense');
   assert.deepEqual(getBehaviour(), FACTORY);
   const got = getBehaviour();
   got.followOutput = true;
   assert.equal(getBehaviour().followOutput, false, 'the store is handed out by value');
+});
+
+test('Remote Control is on only for a real `true`: a hand-edited "true" stays off', () => {
+  // D10: on sends the conversation to Anthropic's servers, so a guess is never on.
+  for (const raw of ['true', 'on', 1, null, {}, []]) {
+    assert.equal(clampBehaviour({ remoteControl: raw }).remoteControl, false, JSON.stringify(raw));
+  }
+  assert.deepEqual(clampBehaviour({ remoteControl: true }), { ...FACTORY, remoteControl: true });
 });
 
 test('followsOutput answers the stored Follow output switch, the clamp included', () => {
@@ -95,9 +103,9 @@ test('followsOutput answers the stored Follow output switch, the clamp included'
 });
 
 test('behaviourPatch: every member is explicit, so a write can never mean "unchanged"', () => {
-  const patch = behaviourPatch({ reopenTabs: false, confirmEnd: false, followOutput: true });
-  assert.deepEqual(patch, { behaviour: { reopenTabs: false, confirmEnd: false, followOutput: true } });
-  const cfg = { reopenTabs: true, confirmEnd: true, followOutput: false };
+  const set = { reopenTabs: false, confirmEnd: false, followOutput: true, remoteControl: true };
+  assert.deepEqual(behaviourPatch(set), { behaviour: { ...set } });
+  const cfg = behaviourDefaults();
   const p2 = behaviourPatch(cfg);
   cfg.confirmEnd = false;
   assert.equal((p2.behaviour as { confirmEnd: boolean }).confirmEnd, true, 'the patch is a copy');

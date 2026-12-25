@@ -18,8 +18,13 @@
  * ONLY a command `isClaudeCommand` names (`shared/protocol-settings.ts`, the
  * rule the browser uses too) is touched, and the injected flag never enters
  * SessionInfo.args.
+ *
+ * Nocturne D10 (.claude/plans/nocturne/PLAN-D10.md) added the Remote Control
+ * rules: when its flag is injected, what the setting says, and which choice a
+ * history entry keeps.
  */
-import { isClaudeCommand } from '../shared/protocol.ts';
+import { isClaudeCommand, REMOTE_CONTROL_FLAG } from '../shared/protocol.ts';
+import { plainObject } from './sanitise.ts';
 
 /**
  * Claude requires a real UUID for `--session-id`; anything else is not one.
@@ -184,4 +189,52 @@ export function resumeSpawn(entry: ResumableEntry): { command: string; args: str
   if (!isClaudeCommand(entry.command)) return { command: entry.command, args };
   if (entry.conversation) return { command: entry.command, args: [...args, RESUME_LONG, entry.id] };
   return { command: entry.command, args: [...args, CONTINUE_LONG] };
+}
+
+/** The CLI's own short alias of REMOTE_CONTROL_FLAG (Claude Code 2.1.358); a user may have typed it. */
+const REMOTE_CONTROL_ALIAS = '--rc';
+
+/**
+ * The argv already asks for Remote Control, in any spelling: bare, with a name
+ * as the next word, or `=<name>`. Exact flags only —
+ * `--remote-control-session-name-prefix` is another option.
+ */
+function hasRemoteControlArg(args: readonly string[]): boolean {
+  return [REMOTE_CONTROL_FLAG, REMOTE_CONTROL_ALIAS].some((flag) =>
+    args.some((arg) => arg === flag || arg.startsWith(`${flag}=`)),
+  );
+}
+
+/**
+ * D10 rule 2: must this launch get REMOTE_CONTROL_FLAG on top of its argv?
+ * `on` is what the launch asks for. Claude only, and never next to a flag the
+ * args already carry (a typed command).
+ */
+export function addsRemoteControl(command: string, args: readonly string[], on: boolean | undefined): boolean {
+  return on === true && isClaudeCommand(command) && !hasRemoteControlArg(args);
+}
+
+/**
+ * The Remote Control setting, for a create and a resume alike. `prefs` is the
+ * raw bag — the server never validates this key, so anything but a real
+ * `behaviour.remoteControl === true` is off.
+ */
+export function remoteControlSetting(prefs: unknown): boolean {
+  return plainObject(plainObject(prefs)?.['behaviour'])?.['remoteControl'] === true;
+}
+
+/**
+ * D10 rule 3: the choice a create leaves on its history entry. Kept only when
+ * it is the user's own — it differs from the setting, or repeats what the
+ * entry this launch continues already `held` — else undefined, and later
+ * resumes follow the setting as it is then. A launch that `asked` nothing (a
+ * typed command) leaves the held choice alone.
+ */
+export function keptRemoteControl(
+  asked: boolean | undefined,
+  setting: boolean,
+  held: boolean | undefined,
+): boolean | undefined {
+  if (asked === undefined) return held;
+  return asked !== setting || asked === held ? asked : undefined;
 }

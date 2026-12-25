@@ -549,7 +549,11 @@ export function deleteKey(tool: KeyedTool): Promise<OkResponse> {
   return request<OkResponse>(`/api/keys/${encodeURIComponent(tool)}`, { method: 'DELETE' });
 }
 
-/** Stored UI prefs bag ({} if none stored yet) — server never interprets it. */
+/**
+ * Stored UI prefs bag ({} if none stored yet). Opaque to the server except
+ * `mascot` (checked on PUT) and `behaviour.remoteControl` (read when a Claude
+ * Code session is created or resumed, D10).
+ */
 export function getPrefs(): Promise<UiPrefs> {
   return request<UiPrefs>('/api/prefs');
 }

@@ -11,11 +11,14 @@
  * - `reopenTabs`  — state.ts `loadUi()`, once, at boot (a NEW backend run only).
  * - `confirmEnd`  — every door that ends a session, at click time.
  * - `followOutput` — ui/terminal.ts, on every write (`followsOutput()`).
+ * - `remoteControl` — ui/launch.ts, for the New session dialog's switch
+ *                   (Nocturne D10).
  * - `hidden`      — ui/launch.ts, on every open of the New session dialog.
  * - `mascot`      — the peek mascot page (web/src/mascot/feed.ts), on every
  *                   poll (Nocturne C1); the settings panel only writes it.
- * Nothing here reaches the server: prefs.json is an opaque bag to it (the one
- * exception is `mascot`, whose shape the server checks on PUT).
+ * prefs.json is an opaque bag to the server, with two exceptions: `mascot`,
+ * whose shape it checks on PUT, and `remoteControl`, which it reads when a
+ * Claude Code session is created or resumed.
  */
 import type { UiBehaviour, UiPrefs } from '../../../shared/protocol.ts';
 import { clampToggles } from './statusline-model.ts';
@@ -27,9 +30,10 @@ const FACTORY: BehaviourCfg = {
   reopenTabs: true,
   confirmEnd: true,
   followOutput: false,
+  remoteControl: false,
 };
 
-const KEYS: (keyof BehaviourCfg)[] = ['reopenTabs', 'confirmEnd', 'followOutput'];
+const KEYS: (keyof BehaviourCfg)[] = ['reopenTabs', 'confirmEnd', 'followOutput', 'remoteControl'];
 
 /** The factory set (by value). */
 export function behaviourDefaults(): BehaviourCfg {

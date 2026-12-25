@@ -321,7 +321,9 @@ the outlined danger button; the primary is the accent outline.
   come from Settings → Preferences. `Name` (placeholder = the project's
   name) and `Project`. An agent adds `Model`, `Effort` (absent where the tool
   has none), `Permissions` cards with the one info popover, and `Start from`
-  (fresh, continue, or a listed earlier conversation). A tool that needs an
+  (fresh, continue, or a listed earlier conversation); Claude Code has the
+  `Remote Control` switch beside it (a tick box in a field frame, `On` /
+  `Off`), and without it `Start from` takes the whole row. A tool that needs an
   API key and has none shows one quiet notice with a way into Settings.
   `Terminal` adds Shell cards: Bash, Zsh, PowerShell, Command Prompt.
   `Other` adds the Command field. Entry points: top bar, tab-strip `+`,
@@ -370,7 +372,8 @@ A modal with a left nav of five pages, all live:
 - **Preferences** — API keys (saved / not saved, a key never comes back),
   which tools the New session dialog shows (at least one stays), and the
   defaults `Reopen tabs on start`, `Confirm before ending a session`,
-  `Follow output`.
+  `Follow output`, `Remote Control` (default off; its caption says the
+  conversation is then also stored on Anthropic’s servers).
 - **Keyboard** — the whole shortcuts table, drawn from the same rows as the
   overlay (`ui/shortcuts-rows.ts`).
 - **Terminal colours** — see below.

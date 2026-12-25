@@ -20,6 +20,9 @@
  *                                  sanctioned explanation in this dialog
  *                Start from        per tool (Claude Code also lists this
  *                                  project's own ended conversations)
+ *                Remote Control    on/off beside it, Claude Code only (D10);
+ *                                  opens on what Settings says, follows a
+ *                                  picked conversation's own choice
  *   Terminal:    Shell             Bash, Zsh, PowerShell, Command Prompt
  *   Other:       Command           the custom-command escape hatch
  *
@@ -65,6 +68,7 @@ import { infoIcon } from './icons.ts';
 import { toolIcon } from './icons-tools.ts';
 import { focusedPaneDims, requestTerminalFocus } from './panes.ts';
 import { openSettings } from './settings.ts';
+import { getBehaviour } from './prefs-model.ts';
 import { createSession } from './session-start.ts';
 import { flash } from './statusline.ts';
 import {
@@ -103,6 +107,10 @@ interface LaunchCtl {
   close(): void;
   isOpen(): boolean;
 }
+
+/** What Remote Control does and what it sends out: the switch's tooltip and description (D10). */
+const REMOTE_CONTROL_HELP =
+  'Also follow and steer this session from claude.ai and the Claude app. The conversation is then also stored on Anthropic’s servers.';
 
 let ctl: LaunchCtl | null = null;
 
@@ -297,7 +305,40 @@ export function initLaunchDialog(modalHost: HTMLElement): void {
   startSel.name = 'start';
   startField.append(el('span', 'ns-lb', 'Start from'), startSel);
 
-  claudeBox.append(modelEffort, permGroup, startField);
+  // Remote Control (D10), Claude Code only: a switch in a field's frame beside
+  // Start from, so the pair costs the dialog no height. Its tooltip says what
+  // leaves the machine: this may be the first place the user meets it.
+  let remoteControl = false;
+  /** Set by a click on the switch; it then holds until the dialog closes. */
+  let remoteByHand = false;
+  const remoteField = el('label', 'ns-field');
+  const remoteBtn = button('ns-switch', '', () => {
+    remoteByHand = true;
+    setRemote(!remoteControl);
+  });
+  remoteBtn.name = 'remoteControl';
+  remoteBtn.setAttribute('role', 'switch');
+  remoteBtn.setAttribute('aria-label', 'Remote Control');
+  remoteBtn.title = REMOTE_CONTROL_HELP;
+  remoteBtn.setAttribute('aria-description', REMOTE_CONTROL_HELP);
+  const remoteBox = el('span', 'ns-box');
+  remoteBox.setAttribute('aria-hidden', 'true');
+  const remoteWord = el('span');
+  remoteBtn.append(remoteBox, remoteWord);
+  remoteField.append(el('span', 'ns-lb', 'Remote Control'), remoteBtn);
+
+  function setRemote(on: boolean): void {
+    remoteControl = on;
+    remoteBtn.setAttribute('aria-checked', on ? 'true' : 'false');
+    remoteBox.textContent = on ? '✓' : '';
+    remoteWord.textContent = on ? 'On' : 'Off';
+  }
+  setRemote(false);
+
+  const startRow = el('div', 'ns-row2 ns-startrow');
+  startRow.append(startField, remoteField);
+
+  claudeBox.append(modelEffort, permGroup, startRow);
 
   // ---- Terminal only -------------------------------------------------------
   let shell: ShellId = SHELLS[0].id;
@@ -371,6 +412,7 @@ export function initLaunchDialog(modalHost: HTMLElement): void {
       modelSel.disabled = true;
       effortSel.disabled = true;
       startSel.disabled = true;
+      remoteBtn.disabled = true;
     }
     syncNotice();
     syncLaunchable();
@@ -431,6 +473,10 @@ export function initLaunchDialog(modalHost: HTMLElement): void {
     setPerm(v.inertPerms.some((p) => p.mode === next.perm) ? 'default' : next.perm);
 
     startSel.disabled = false;
+    const hasRemote = agent === 'claude';
+    remoteField.hidden = !hasRemote;
+    remoteBtn.disabled = !hasRemote;
+    startRow.classList.toggle('is-one', !hasRemote);
     // Claude Code is the one tool whose Start from lists conversations, so its
     // list is the only one that needs the history (asked once per open).
     if (agent === 'claude') refreshHistory();
@@ -580,6 +626,20 @@ export function initLaunchDialog(modalHost: HTMLElement): void {
       chosen[kind].start = 'fresh';
       startSel.value = 'fresh';
     }
+    syncRemote();
+  }
+
+  /**
+   * What the Remote Control switch shows until it is changed by hand (D10): the
+   * picked conversation's own choice when it has one, else the setting. Run
+   * after every change of Start from, the resets of a project or tool switch
+   * included.
+   */
+  function syncRemote(): void {
+    if (kind !== 'claude' || remoteByHand) return;
+    const id = currentResumeId();
+    const entry = id === undefined ? undefined : resumeEntries().find((e) => e.id === id);
+    setRemote(entry?.remoteControl ?? getBehaviour().remoteControl);
   }
 
   /**
@@ -726,6 +786,7 @@ export function initLaunchDialog(modalHost: HTMLElement): void {
   // preset: the field stays editable.
   startSel.addEventListener('change', () => {
     if (isAgentKind(kind)) chosen[kind].start = startSel.value;
+    syncRemote();
     const id = currentResumeId();
     if (id === undefined) return;
     const entry = resumeEntries().find((e) => e.id === id);
@@ -768,11 +829,15 @@ export function initLaunchDialog(modalHost: HTMLElement): void {
           // nothing a reader needs: `resume=yes` is the fact.
           `launch: kind=${kind} project=${projectLabel} model=${modelSel.value} ` +
           `effort=${effortSel.disabled ? 'none' : effortSel.value} mode=${perm} ` +
-          `continue=${continueLast} resume=${currentResumeId() !== undefined ? 'yes' : 'no'}`
+          `continue=${continueLast} resume=${currentResumeId() !== undefined ? 'yes' : 'no'}` +
+          (kind === 'claude' ? ` remoteControl=${remoteControl ? 'on' : 'off'}` : '')
         : kind === 'terminal'
           ? `launch: kind=terminal project=${projectLabel} shell=${shell}`
           : `launch: kind=other project=${projectLabel} words=${spawn.args.length + 1}`,
     );
+    // D10: what the switch shows, said either way; the server acts on it. Read
+    // here, with the command it belongs to: the dialog can change during a wait.
+    const remote = kind === 'claude' ? { remoteControl } : {};
     // Sized to the focused pane as a starting hint; the attach flow
     // reconciles the PTY with the new tab's real dimensions (same contract
     // as a history resume).
@@ -805,6 +870,7 @@ export function initLaunchDialog(modalHost: HTMLElement): void {
           ...(sendTitle !== '' ? { title: sendTitle } : {}),
           cols: dims.cols,
           rows: dims.rows,
+          ...remote,
         },
         { key: `new ${++launches}`, onWait },
       );
@@ -861,6 +927,7 @@ export function initLaunchDialog(modalHost: HTMLElement): void {
     }
     // A hand change counts for one open; the project's preferences come back.
     byHand.clear();
+    remoteByHand = false; // setKind below lays the setting on (syncRemote)
     populateProjects();
     if (opts?.projectId !== undefined && st.state.projects.some((p) => p.id === opts.projectId)) {
       // Explicit project intent (projects-drawer row `+`) means "a Claude Code

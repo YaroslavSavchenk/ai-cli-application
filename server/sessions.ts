@@ -19,7 +19,7 @@
  * Every create/exit/kill is mirrored into the crash-safe SessionHistory so any
  * ended session can be RESUMED on this or a later run (history.ts).
  *
- * FOUR agent-specific behaviours live here, all deliberately narrow, all keyed
+ * FIVE agent-specific behaviours live here, all deliberately narrow, all keyed
  * on the command's last `/` or `\` segment (the shared `commandBase` /
  * `isClaudeCommand`, Q1) and all confined to the PTY's argv/env —
  * none of them ever enters SessionInfo.args (so history stores the CLIENT's
@@ -28,6 +28,8 @@
  *     Claude Code draws OUR status line (session-settings.ts);
  *   - claude: an injected `--session-id <uuid>` pinning the launch to a
  *     conversation the history can later `--resume` (conversation.ts);
+ *   - claude: `--remote-control` when the launch asks for it (Nocturne D10,
+ *     conversation.ts `addsRemoteControl`), always the last token;
  *   - claude / gemini / grok: the API key stored for THAT tool set as that
  *     tool's environment variable (keys.ts, Nocturne B5). A saved key beats an
  *     inherited one; with none saved the environment is untouched;
@@ -60,11 +62,11 @@ import { randomUUID } from 'node:crypto';
 import { basename } from 'node:path';
 import type { WebSocket } from 'ws';
 import type { SessionInfo, ServerMessage, SessionTelemetry } from '../shared/protocol.ts';
-import { commandBase, isClaudeCommand, isKeyedTool, KEY_ENV, REPLAY_MAX_LINES, SLOW_CLIENT_CLOSE_CODE } from '../shared/protocol.ts';
+import { commandBase, isClaudeCommand, isKeyedTool, KEY_ENV, REMOTE_CONTROL_FLAG, REPLAY_MAX_LINES, SLOW_CLIENT_CLOSE_CODE } from '../shared/protocol.ts';
 import type { SessionHistory } from './history.ts';
 import type { KeyStore } from './keys.ts';
 import { planCmdStart } from './winpath.ts';
-import { planConversation } from './conversation.ts';
+import { addsRemoteControl, planConversation } from './conversation.ts';
 import { hasSettingsArg, parsePermissionMode, type SessionSettingsStore } from './session-settings.ts';
 import { sameTelemetry } from './telemetry.ts';
 import { sameAgents, type AgentsReport, type AgentsWatcher } from './agents.ts';
@@ -132,6 +134,16 @@ interface CreateSessionOptions {
    * updates the entry it came from instead of forking a new one.
    */
   historyId?: string;
+  /**
+   * Nocturne D10: start with Remote Control on — REMOTE_CONTROL_FLAG in the PTY
+   * argv, never in info.args. Absent or false adds nothing.
+   */
+  remoteControl?: boolean | undefined;
+  /**
+   * D10: the user's own choice, for the history entry. The launch's word is
+   * final: absent CLEARS the one an entry it re-uses held.
+   */
+  remoteControlChoice?: boolean | undefined;
 }
 
 export class SessionManager {
@@ -353,6 +365,10 @@ export class SessionManager {
       else this.#log('warn', `cmd.exe: working directory not passed (${start.reason})`);
     }
 
+    // D10: after every other injection — the flag's name is optional, so a
+    // word behind it would be read as that name.
+    if (addsRemoteControl(opts.command, opts.args, opts.remoteControl)) spawnArgs = [...spawnArgs, REMOTE_CONTROL_FLAG];
+
     const info: SessionInfo = {
       id,
       ...(opts.projectId !== undefined ? { projectId: opts.projectId } : {}),
@@ -412,6 +428,7 @@ export class SessionManager {
       id: historyKey,
       conversation: plan.conversation,
       baseArgs: plan.baseArgs,
+      remoteControl: opts.remoteControlChoice,
     });
 
     // The FULL spawned argv, injections included (`--settings <file>`,

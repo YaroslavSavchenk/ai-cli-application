@@ -33,6 +33,11 @@ backend pins each launch with `--session-id <uuid>` and resumes with
   and, if you switch it on, a table of the background agents it runs.
 - **End a session from its pane** with the button top right, or from its tab
   or the Sessions panel; each asks once first unless you turn that off.
+- **Remote Control without typing it.** Switch it on in Settings, or for one
+  session in the New session dialog, and Claude Code starts with Remote Control
+  on: follow and steer the session from claude.ai or the Claude app. Off by
+  default; the conversation is then also stored on Anthropic's servers, and it
+  needs a Claude account, not an API key.
 - **Files panel** on the real file system: browse, create files and folders,
   select several and delete them, drag or paste files in from Windows, copy
   files to the Windows clipboard; see what changed since the last commit and

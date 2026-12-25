@@ -119,6 +119,7 @@ test('picking another project inside the dialog applies ITS preferences', async 
     args: ['--model', 'claude-fable-5-2', '--permission-mode', 'bypassPermissions', '--effort', 'max'],
     cols: 120,
     rows: 40,
+    remoteControl: false,
   });
 });
 
@@ -196,6 +197,7 @@ test('D5: a project that prefers Always ask launches Claude Code with `--permiss
     args: ['--model', 'claude-opus-5-6', '--permission-mode', 'manual'],
     cols: 120,
     rows: 40,
+    remoteControl: false,
   });
 
   await openReady({ projects: [ASK] });

@@ -22,6 +22,7 @@
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { getBehaviour, initBehaviour } from '../../web/src/ui/prefs-model.ts';
 import { byClass, dispatch, textsOf, type FakeElement } from '../helpers/fake-dom.ts';
 import {
   H,
@@ -30,6 +31,7 @@ import {
   panel,
   panelOf,
   reopen,
+  row,
   settle,
   tab,
 } from '../helpers/ui-settings-panel-fixture.ts';
@@ -103,12 +105,32 @@ test('the Preferences page: live key rows for the three keyed tools, Tools and D
       'Reopen tabs on start',
       'Confirm before ending a session',
       'Follow output',
-      // Nocturne C1: the peek mascot's switch, the Defaults block's fourth row.
+      'Remote Control', // Nocturne D10
+      // Nocturne C1: the peek mascot's switch, the Defaults block's last row.
       'Peek mascot',
     ],
   );
   for (const c of byClass(page, 'sg-row')) assert.equal(c.disabled, false, 'live since part B6');
   assert.deepEqual(textsOf(page, 'sg-note'), [], 'the placeholder line went with the mock');
+});
+
+test('Remote Control is off until its row is clicked, and the click is written and read back', async () => {
+  // D10: the New session dialog reads the same store on its next open.
+  initBehaviour({});
+  H.prefs = {};
+  await reopen();
+  tab('Preferences').click();
+  const r = row(panelOf('prefs'), 'Remote Control');
+  assert.equal(r.getAttribute('aria-pressed'), 'false', 'factory: off');
+  for (const on of [true, false]) {
+    r.click();
+    await settle();
+    assert.equal(r.getAttribute('aria-pressed'), String(on));
+    assert.equal(getBehaviour().remoteControl, on, 'the store the dialog reads');
+    assert.deepEqual(H.writes.at(-1)?.patch, {
+      behaviour: { reopenTabs: true, confirmEnd: true, followOutput: false, remoteControl: on },
+    });
+  }
 });
 
 // ---- the key rows, live (Nocturne B5) --------------------------------------

@@ -233,6 +233,7 @@ async function relaunch(pay: SessionPayload): Promise<void> {
     // Unreachable/absent history routes: fall back to the cached list.
   }
   const entry = history.find((h) => h.sessionId === oldId);
+  // No entry = no known Remote Control choice, so none is sent: it starts off (D10, rule 7).
   const req: CreateSessionRequest = {
     ...(info.projectId !== undefined ? { projectId: info.projectId } : {}),
     cwd: info.cwd, // Explicit, so relaunch survives a deleted project.

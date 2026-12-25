@@ -96,6 +96,14 @@ at its end (`## From the scope doc (moved 2026-09-23)`).
   launch (D6; the browser holds a Claude launch during an install, Q18). Known limit: a `--continue`
   launch cannot be pinned (resumes with `--continue`, button "start again").
   A client-supplied `--session-id`/`--resume <uuid>` is adopted as the key.
+- **Remote Control on by itself** (D10, user's call 2026-12-25; spec
+  `.claude/plans/nocturne/PLAN-D10.md`). `prefs.behaviour.remoteControl` (off
+  by default) sets the default, the New session dialog's switch decides per
+  session. The server alone adds `--remote-control`, Claude Code only, last in
+  the PTY argv, never in `SessionInfo.args` or `history.json`. An entry keeps
+  `remoteControl` only when the user chose against the setting; every other
+  resume follows the setting as it is then. History:
+  `memory/decisions/d10-remote-control.md`.
   A blank session name makes the title the project name (the Launch Name
   placeholder is the selected project's name).
   **After an unexpected stop** (Q17, `.claude/plans/quality/PLAN-Q17.md`):
@@ -385,7 +393,8 @@ pre-2026-09-23 wording in the note named at the end of each bullet.
   (optional), Project, Cancel, **Start session**. Tool controls: Model ·
   Effort · Permissions (`Always ask` · `Auto edits` · `Read only` · `No
   prompts`) · Start from (fresh / the last conversation / an ENDED
-  conversation of the project → `--resume <id>`, `409` when it is live).
+  conversation of the project → `--resume <id>`, `409` when it is live) ·
+  Remote Control (Claude Code only, D10).
   The per-tool argv mapping lives ONLY in `web/src/ui/launch-args.ts`
   (order model → permission → effort → start tail, pinned byte-exact;
   Claude Code's `Always ask` passes `--permission-mode manual` explicitly
@@ -409,7 +418,7 @@ pre-2026-09-23 wording in the note named at the end of each bullet.
   `server/sessions.ts` (by the command's last `/` or `\` segment, `commandBase`; PTY-only, re-applied on
   resume): a SAVED key → `ANTHROPIC_API_KEY` / `GEMINI_API_KEY` /
   `XAI_API_KEY` (beats an inherited one); `cmd.exe` with no args →
-  `/k pushd`. No keys for Codex. History:
+  `/k pushd`; `--remote-control` when asked for (D10). No keys for Codex. History:
   `memory/decisions/b5-tools-keys-and-shells.md`.
 - **Ending a session = a signal ladder on the process GROUP.** `DELETE
   /api/sessions/:id`: SIGHUP, +2 s SIGTERM to `-pid`, +3 s SIGKILL to
@@ -580,7 +589,7 @@ pre-2026-09-23 wording in the note named at the end of each bullet.
   `prefs.tools.hidden`, at least one card stays; **Defaults**:
   `prefs.behaviour` — `Reopen tabs on start`, `Confirm before ending a
   session` (the armed two-step on every door that ends a session), `Follow
-  output`), Keyboard (the whole table from `web/src/ui/shortcuts-rows.ts`),
+  output`, `Remote Control` — off by default, the one the server reads), Keyboard (the whole table from `web/src/ui/shortcuts-rows.ts`),
   Terminal colours (presets + custom ground and text, terminal only,
   `web/src/ui/theme.ts`, `prefs.theme = { ground, text }`; Nocturne = no
   override), Background service (version, uptime, the Claude Code version with `Install` when a newer one is out, `Restart service`,

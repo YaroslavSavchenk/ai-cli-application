@@ -50,7 +50,7 @@ interface Rig {
 async function rig(hold: boolean): Promise<Rig> {
   const host = fakePtyHost({ hold });
   const { sessions, history } = await fakeHostManager(host, dirs);
-  const ctx = { projects: { get: () => undefined }, sessions, history, log: () => {} } as unknown as ApiContext;
+  const ctx = { projects: { get: () => undefined }, prefs: { get: () => ({}) }, sessions, history, log: () => {} } as unknown as ApiContext;
   const server: Server = createServer((req, res) => {
     const url = new URL(req.url ?? '/', 'http://127.0.0.1');
     void sessionRoutes(ctx, req.method ?? 'GET', url.pathname, url, req, res);

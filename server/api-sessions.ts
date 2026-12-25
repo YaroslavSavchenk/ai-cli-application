@@ -24,7 +24,7 @@ import type {
   SessionInfo,
 } from '../shared/protocol.ts';
 import { isExistingDirectory } from './projects.ts';
-import { planConversation, resumeSpawn } from './conversation.ts';
+import { keptRemoteControl, planConversation, remoteControlSetting, resumeSpawn } from './conversation.ts';
 import { isStringArray, isValidDim, MAX_TERM_DIM } from './config.ts';
 import { describeError } from './config-log.ts';
 import { ConversationStarting } from './sessions.ts';
@@ -65,7 +65,8 @@ type ResumeOutcome =
  * Resume one history entry — THE path of POST /api/history/:id/resume and of
  * POST /api/previous-exit/resume: 409 while it is live (or its spawn is in
  * flight, D9 P3 § Risks (c)), 400 when its folder is gone, 500 when the spawn
- * fails; `resumeSpawn` composes the argv.
+ * fails; `resumeSpawn` composes the argv. Remote Control (D10 rule 4): the
+ * entry's own choice, else the setting; the choice stays as it was.
  */
 async function resumeEntry(ctx: ApiContext, entry: HistoryEntry, cols: number, rows: number): Promise<ResumeOutcome> {
   const { projects, sessions, log } = ctx;
@@ -89,6 +90,8 @@ async function resumeEntry(ctx: ApiContext, entry: HistoryEntry, cols: number, r
       cols,
       rows,
       historyId: entry.id,
+      remoteControl: entry.remoteControl ?? remoteControlSetting(ctx.prefs.get()),
+      remoteControlChoice: entry.remoteControl,
     });
     return { ok: true, info };
   } catch (err) {
@@ -203,6 +206,10 @@ export async function sessionRoutes(
         sendError(res, 400, `title must be at most ${TITLE_MAX_CHARS} characters`);
         return;
       }
+      if (body.remoteControl !== undefined && typeof body.remoteControl !== 'boolean') {
+        sendError(res, 400, 'remoteControl must be a boolean');
+        return;
+      }
       let projectId: string | undefined;
       let projectPath: string | undefined;
       let projectName: string | undefined;
@@ -252,12 +259,10 @@ export async function sessionRoutes(
       // key came from the CLIENT's argv, never from the injection.
       const probeId = randomUUID();
       const plan = planConversation(body.command, body.args, probeId);
-      if (plan.conversation && plan.id !== probeId) {
-        const live = history.get(plan.id);
-        if (live !== undefined && live.ended === null) {
-          sendError(res, 409, CONVERSATION_RUNNING);
-          return;
-        }
+      const continued = plan.conversation && plan.id !== probeId ? history.get(plan.id) : undefined;
+      if (continued !== undefined && continued.ended === null) {
+        sendError(res, 409, CONVERSATION_RUNNING);
+        return;
       }
       try {
         const info = await sessions.create({
@@ -268,6 +273,13 @@ export async function sessionRoutes(
           ...(title !== undefined ? { title } : {}),
           cols: body.cols,
           rows: body.rows,
+          remoteControl: body.remoteControl,
+          // Read off the entry BEFORE the launch overwrites it (D10 rule 3).
+          remoteControlChoice: keptRemoteControl(
+            body.remoteControl,
+            remoteControlSetting(ctx.prefs.get()),
+            continued?.remoteControl,
+          ),
         });
         sendJson(res, 201, info);
       } catch (err) {

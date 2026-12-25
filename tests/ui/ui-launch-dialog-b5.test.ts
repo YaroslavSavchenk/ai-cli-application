@@ -522,6 +522,7 @@ test('B5 Start from: choosing a conversation emits --resume <id> and presets the
     title: 'auth refactor',
     cols: 120,
     rows: 40,
+    remoteControl: false,
   });
   // The preset is editable, and --continue is never sent alongside.
   await openReady({ history: [conv()] });

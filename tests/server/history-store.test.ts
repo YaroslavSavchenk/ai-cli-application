@@ -5,7 +5,8 @@
  * FIRST end stamp wins; forget refuses a live entry; load() skips unusable
  * records and stamps every ended:null entry crash; reopen() (D9 P3) undoes a
  * crash stamp and nothing else; pruneUnsaid drops ONLY a
- * uuid-keyed claude conversation with no transcript.
+ * uuid-keyed claude conversation with no transcript; the user's Remote Control
+ * choice (Nocturne D10, .claude/plans/nocturne/PLAN-D10.md) is kept, claude only.
  *
  * How: a SessionHistory over a scratch history.json with its log captured —
  * no server. Every call that can reach pruneUnsaid runs inside
@@ -585,6 +586,64 @@ test('load() answers the entries it stamped crash and the file\'s mtime from BEF
       writtenAt: lastWrite.toISOString(),
     });
     assert.equal(boot.get('entry-crashed')?.ended?.reason, 'crash', 'and it really stamped it');
+  } finally {
+    await rm(u.root, { recursive: true, force: true });
+  }
+});
+
+test('remoteControl (D10): the user\'s choice is stored for claude, survives a reload, get, list and a reopen, and the next launch replaces it', async () => {
+  const u = await unitStore('remote-control');
+  try {
+    u.store.load();
+    const key = { conversation: false, baseArgs: [] };
+    const launch = (store: SessionHistory, sid: string, id: string, command: string, remoteControl?: boolean): void =>
+      store.recordCreate(infoOf({ id: sid, command }), { ...key, id, remoteControl });
+    launch(u.store, 's1', 'off', 'claude', false);
+    launch(u.store, 's2', 'on', 'claude', true);
+    launch(u.store, 's3', 'none', 'claude');
+    launch(u.store, 's4', 'shell', 'bash', true);
+    // The boot stamps all four `crash`; a reopen undoes one of them.
+    const next = new SessionHistory(u.file, (() => {}) as never);
+    next.load();
+    assert.deepEqual(['off', 'on'].map((id) => next.get(id)?.remoteControl), [false, true]);
+    assert.equal('remoteControl' in (next.get('none') ?? {}), false, 'no choice, no key');
+    assert.equal('remoteControl' in (next.get('shell') ?? {}), false, 'not a claude command');
+    const listed = await withClaudeConfig(u.root, () => next.list());
+    assert.deepEqual(new Map(listed.map((e) => [e.id, e.remoteControl])), new Map<string, boolean | undefined>([
+      ['off', false], ['on', true], ['none', undefined], ['shell', undefined],
+    ]));
+    next.reopen(new Set(['s1']));
+    assert.equal(next.get('off')?.remoteControl, false, 'kept by a reopen');
+
+    launch(next, 's5', 'off', 'claude');
+    launch(next, 's6', 'on', 'claude', false);
+    launch(next, 's7', 'none', 'claude', true);
+    launch(next, 's8', 'shell', 'bash', false);
+    const disk = JSON.parse(await readFile(u.file, 'utf8')) as HistoryEntry[];
+    assert.deepEqual(
+      disk.map((e) => [e.id, 'remoteControl' in e, e.remoteControl]),
+      [['off', false, undefined], ['on', true, false], ['none', true, true], ['shell', false, undefined]],
+    );
+  } finally {
+    await rm(u.root, { recursive: true, force: true });
+  }
+});
+
+test('remoteControl (D10): a file from before the field loads, and any value but a boolean is dropped', async () => {
+  const u = await unitStore('remote-control-file');
+  try {
+    const values: unknown[] = [undefined, false, true, null, 0, 1, '', 'false', 'true', []];
+    await writeFile(
+      u.file,
+      JSON.stringify(values.map((remoteControl, i) => ({ id: `e${i}`, command: 'claude', cwd: '/tmp', args: [], remoteControl }))),
+    );
+    u.store.load();
+    const loaded = values.map((_, i) => u.store.get(`e${i}`));
+    assert.equal(loaded.filter((e) => e !== undefined).length, values.length, 'every entry loads');
+    assert.deepEqual(
+      loaded.flatMap((e) => (e !== undefined && 'remoteControl' in e ? [[e.id, e.remoteControl]] : [])),
+      [['e1', false], ['e2', true]],
+    );
   } finally {
     await rm(u.root, { recursive: true, force: true });
   }

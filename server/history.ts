@@ -71,6 +71,8 @@ interface HistoryKey {
   conversation: boolean;
   /** Client args with resume/session flags stripped — what a resume re-uses. */
   baseArgs: string[];
+  /** D10: the user's own Remote Control choice for this session; absent = follow the setting. */
+  remoteControl?: boolean | undefined;
 }
 
 /**
@@ -137,6 +139,7 @@ function normalizeEntry(raw: unknown): HistoryEntry | undefined {
     lastUsedAt: typeof r['lastUsedAt'] === 'string' ? r['lastUsedAt'] : createdAt,
     ended: endedValue,
     ...(typeof r['exitCode'] === 'number' ? { exitCode: r['exitCode'] } : {}),
+    ...(typeof r['remoteControl'] === 'boolean' ? { remoteControl: r['remoteControl'] } : {}),
   };
   return entry;
 }
@@ -249,8 +252,13 @@ export class SessionHistory {
    * Record a launch. An existing entry (i.e. a resume) is UPDATED in place —
    * createdAt is the first launch, forever — and a new one is appended, after
    * which the HISTORY_MAX bound is enforced on ended entries only.
+   *
+   * `key.remoteControl` (D10) replaces the entry's: a history resume passes the
+   * entry's own choice in, a New session launch of the same conversation what
+   * `keptRemoteControl` (conversation.ts) made of its own. Claude only.
    */
   recordCreate(info: SessionInfo, key: HistoryKey): void {
+    const remoteControl = isClaudeCommand(info.command) ? key.remoteControl : undefined;
     const existing = this.#entries.find((e) => e.id === key.id);
     if (existing !== undefined) {
       existing.conversation = key.conversation;
@@ -264,6 +272,8 @@ export class SessionHistory {
       delete existing.exitCode;
       if (info.projectId !== undefined) existing.projectId = info.projectId;
       else delete existing.projectId;
+      if (remoteControl !== undefined) existing.remoteControl = remoteControl;
+      else delete existing.remoteControl;
       this.#hlog(
         'debug',
         `record update ${key.id} (conversation ${key.conversation}) for session ${info.id}`,
@@ -281,6 +291,7 @@ export class SessionHistory {
         createdAt: info.createdAt,
         lastUsedAt: info.createdAt,
         ended: null,
+        ...(remoteControl !== undefined ? { remoteControl } : {}),
       });
       this.#hlog(
         'debug',

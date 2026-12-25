@@ -3,12 +3,14 @@
  * planConversation / resumeSpawn / stripConversationArgs
  * (server/conversation.ts): the pure argv table — when `--session-id` is
  * injected, when a client uuid is adopted, that a picker flag is never fought,
- * the `--flag=value` forms, and `--resume` vs `--continue` on a resume.
+ * the `--flag=value` forms, `--resume` vs `--continue` on a resume, and the
+ * Remote Control rules (Nocturne D10, .claude/plans/nocturne/PLAN-D10.md).
  *
  * How: the pure functions called in-process.
  *
  * NOT claimed here: that the child really receives this argv —
- * `tests/server/history.test.ts` (a `claude` double records it).
+ * `tests/server/history.test.ts` and `tests/server/remote-control.test.ts` (a
+ * `claude` double records it).
  *
  * Split out of `tests/server/history.test.ts` by topic (PLAN-RESTRUCTURE O6);
  * the `claude` double, the server fixture and the unit store are
@@ -16,7 +18,14 @@
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { planConversation, resumeSpawn, stripConversationArgs } from '../../server/conversation.ts';
+import {
+  addsRemoteControl,
+  keptRemoteControl,
+  planConversation,
+  remoteControlSetting,
+  resumeSpawn,
+  stripConversationArgs,
+} from '../../server/conversation.ts';
 import {
   SID,
   CLIENT_UUID,
@@ -260,4 +269,72 @@ test('stripConversationArgs: the =value forms go too, a dangling flag eats nothi
   // `=`-form are removed.
   assert.deepEqual(stripConversationArgs(['--session-idle', '5']), ['--session-idle', '5']);
   assert.deepEqual(stripConversationArgs(['--resumed', 'x']), ['--resumed', 'x']);
+});
+
+// ---------------------------------------------------------------------------
+// D10: Remote Control — the injection, the setting, the kept choice
+// ---------------------------------------------------------------------------
+
+test('addsRemoteControl: only an on, only for claude', () => {
+  assert.equal(addsRemoteControl('claude', [], true), true);
+  assert.equal(addsRemoteControl('/usr/bin/claude', ['--model', 'opus'], true), true);
+  assert.equal(addsRemoteControl('claude', [], false), false);
+  assert.equal(addsRemoteControl('claude', [], undefined), false, 'absent = as typed');
+  for (const command of ['bash', 'codex', 'gemini', 'cmd.exe', 'claude-code']) {
+    assert.equal(addsRemoteControl(command, [], true), false, command);
+  }
+});
+
+test('addsRemoteControl: a flag the args already carry, in any spelling, is never added twice', () => {
+  for (const args of [
+    ['--remote-control'],
+    ['--remote-control', '--model', 'opus'],
+    ['--model', 'opus', '--remote-control', 'my box'],
+    ['--remote-control=my box'],
+    ['--remote-control='],
+    ['--rc'],
+    ['--rc=my box'],
+  ]) {
+    assert.equal(addsRemoteControl('claude', args, true), false, JSON.stringify(args));
+  }
+  // Another option that only starts the same way is not the flag.
+  for (const args of [['--remote-control-session-name-prefix=box'], ['remote-control'], ['--rcx']]) {
+    assert.equal(addsRemoteControl('claude', args, true), true, JSON.stringify(args));
+  }
+});
+
+test('remoteControlSetting: anything in the prefs bag but a real behaviour.remoteControl true is off', () => {
+  assert.equal(remoteControlSetting({ behaviour: { remoteControl: true, confirmEnd: false }, theme: 'x' }), true);
+  const listWithKey = Object.assign([], { remoteControl: true });
+  for (const prefs of [
+    undefined, null, 'x', 1, [], [{ behaviour: { remoteControl: true } }], {},
+    { remoteControl: true },
+    { behaviour: null }, { behaviour: true }, { behaviour: 'remoteControl' }, { behaviour: [true] },
+    { behaviour: listWithKey }, { behaviour: {} },
+    ...[false, 'true', 1, null, [true], {}].map((remoteControl) => ({ behaviour: { remoteControl } })),
+  ]) {
+    assert.equal(remoteControlSetting(prefs), false, JSON.stringify(prefs));
+  }
+});
+
+test('keptRemoteControl: kept when it differs from the setting or repeats the entry\'s own choice, else absent; asking nothing leaves it alone', () => {
+  // [asked, setting, held, kept]
+  const table: [boolean | undefined, boolean, boolean | undefined, boolean | undefined][] = [
+    [true, true, undefined, undefined],
+    [false, false, undefined, undefined],
+    [true, false, undefined, true],
+    [false, true, undefined, false],
+    [true, true, true, true],
+    [false, false, false, false],
+    [true, true, false, undefined],
+    [false, false, true, undefined],
+    [true, false, false, true],
+    [false, true, true, false],
+    [undefined, true, false, false],
+    [undefined, false, true, true],
+    [undefined, true, undefined, undefined],
+  ];
+  for (const [asked, setting, held, kept] of table) {
+    assert.equal(keptRemoteControl(asked, setting, held), kept, `asked ${asked}, setting ${setting}, held ${held}`);
+  }
 });

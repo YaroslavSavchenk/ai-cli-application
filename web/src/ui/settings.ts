@@ -16,10 +16,10 @@
  *                       optional key per tool that reads one from its
  *                       environment; the page only ever learns saved / not
  *                       saved); the Tools block hides cards from the dialog's
- *                       grid, and the Defaults block writes the three
+ *                       grid, and the Defaults block writes the four
  *                       behaviour toggles the app reads at boot, at every
- *                       door that ends a session, and on every terminal write,
- *                       plus (C1) the peek mascot's switch, which the mascot
+ *                       door that ends a session, on every terminal write and
+ *                       (D10) when a Claude Code session starts, plus (C1) the peek mascot's switch, which the mascot
  *                       page reads.
  *   Keyboard            the WHOLE keyboard table, drawn from the same rows as
  *                       the shortcuts overlay (ui/shortcuts-rows.ts) in a
@@ -215,8 +215,9 @@ const ITEM_ROWS: ItemRow[] = [
 /**
  * The Defaults block on the Preferences page — LIVE since part B6, one row per
  * member of the behaviour store (ui/prefs-model.ts). The captions say what the
- * switch really decides, because all three are invisible until the moment they
- * act: a start, a click on a door, a line of output arriving.
+ * switch really decides, because all of them are invisible until the moment
+ * they act: a start, a click on a door, a line of output arriving, a session
+ * starting.
  *
  * The v3 markup's fourth row (`Notifications when a session needs you`) came
  * back with the peek mascot (user decision D2, 2026-09-22; part C1) as the
@@ -246,10 +247,18 @@ const DEFAULT_ROWS: DefaultRow[] = [
     label: 'Follow output',
     caption: 'A terminal jumps to its newest output even when you have scrolled up.',
   },
+  {
+    // D10: the storage and the account are said here because switching this on
+    // sends the conversation somewhere it did not go before.
+    key: 'remoteControl',
+    label: 'Remote Control',
+    caption:
+      'New and resumed Claude Code sessions can also be followed and steered from claude.ai and the Claude app; the conversation is then also stored on Anthropic’s servers. Needs a Claude account, not an API key.',
+  },
 ];
 
 /**
- * The Defaults block's fourth row (Nocturne C1, `.claude/plans/nocturne/PLAN-C1.md`
+ * The Defaults block's last row (Nocturne C1, `.claude/plans/nocturne/PLAN-C1.md`
  * § The toggle). Plain words: what the user sees, and when.
  */
 const MASCOT_LABEL = 'Peek mascot';

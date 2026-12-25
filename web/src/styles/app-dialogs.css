@@ -357,6 +357,12 @@
   grid-template-columns: 1fr;
 }
 
+/* Start from + Remote Control (D10): the switch takes its own width, the list
+   of conversation titles keeps the rest */
+.ns-row2.ns-startrow:not(.is-one) {
+  grid-template-columns: 1fr max-content;
+}
+
 .ns-field input,
 .ns-field select {
   height: 34px;
@@ -389,6 +395,44 @@
   outline: none;
   border-color: var(--color-accent);
   box-shadow: inset 0 0 0 var(--line) var(--color-accent);
+}
+
+/* an on/off choice in a field's frame, with the app's 18px tick box */
+.ns-switch {
+  height: 34px;
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: 0 var(--space-3);
+  background: var(--color-bg);
+  border: var(--line) solid var(--color-neutral-800);
+  border-radius: var(--radius-sm);
+  color: var(--color-text);
+  font-size: 13px;
+}
+
+.ns-switch:hover {
+  border-color: var(--color-neutral-600);
+}
+
+.ns-box {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: var(--line) solid var(--color-neutral-700);
+  border-radius: var(--radius-sm);
+  color: var(--color-bg);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1;
+}
+
+.ns-switch[aria-checked='true'] .ns-box {
+  background: var(--color-accent);
+  border-color: var(--color-accent);
 }
 
 /* the Command field's content IS a command: the one mono input */
@@ -696,7 +740,8 @@
 }
 
 @media (max-width: 360px) {
-  .ns-row2 {
+  .ns-row2,
+  .ns-row2.ns-startrow:not(.is-one) {
     grid-template-columns: 1fr;
   }
 }

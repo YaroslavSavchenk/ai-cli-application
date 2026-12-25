@@ -15,13 +15,15 @@
 // PUT  /api/prefs body: UiPrefs (REPLACES the whole stored object) ->
 //   OkResponse. Body must be a JSON object (arrays/null/scalars are 400) and
 //   <= 64 KiB (PREFS_MAX_BYTES in server/api-app.ts); the server stores it
-//   VERBATIM and never interprets its contents — deliberately an opaque
-//   bag, so a future user-gated settings panel can add keys without a
-//   server-side schema change. The one exception (Nocturne C1): `mascot`,
-//   when present, must be exactly `{ enabled: boolean }` or the PUT is 400
-//   (validMascotPref in server/api-app.ts). And `claudeNoticeHidden`
-//   (Nocturne D6), when not exactly an `X.Y.Z`, is dropped
-//   before the bag is stored. Auth like every other /api route.
+//   VERBATIM — deliberately an opaque bag, so a future user-gated settings
+//   panel can add keys without a server-side schema change. Two keys are
+//   checked on PUT: `mascot` (Nocturne C1), when present, must be exactly
+//   `{ enabled: boolean }` or the PUT is 400 (validMascotPref in
+//   server/api-app.ts); `claudeNoticeHidden` (Nocturne D6), when not exactly
+//   an `X.Y.Z`, is dropped before the bag is stored. One is read:
+//   `behaviour.remoteControl` (Nocturne D10), unchecked on PUT, when a claude
+//   session starts or resumes (remoteControlSetting in server/conversation.ts).
+//   Auth like every other /api route.
 //
 // ONE READER exists outside the API (added 2026-07-26): server/statusline.mjs
 // — the script Claude Code runs to draw its native status line — READS
@@ -124,8 +126,9 @@ export interface UiStatusLine {
  * because the client uses them; any other key is opaque to the server and
  * preserved verbatim on PUT — merge-on-write (read the bag, replace only the
  * touched key, PUT the whole thing back) happens client-side, see
- * web/src/ui/theme.ts. The HTTP layer never interprets the bag beyond the
- * shape check on `mascot` (C1) and the `claudeNoticeHidden` drop (D6); the
+ * web/src/ui/theme.ts. The server looks at three keys only: the shape
+ * check on `mascot` (C1), the `claudeNoticeHidden` drop (D6) and the read of
+ * `behaviour.remoteControl` when a claude session starts or resumes (D10); the
  * one consumer of `statusLine` is server/statusline.mjs, which reads the file
  * directly (see the note above this section).
  */
@@ -160,7 +163,9 @@ export interface UiMascot {
  * Persisted under `behaviour` (NOT `defaults`: that is a dead key the client
  * prunes, see DEAD_PREFS_KEYS in web/src/ui/statusline-model.ts). Every
  * member is optional on the wire; an absent or non-boolean member takes the
- * factory default in web/src/ui/prefs-model.ts. The server never reads this key.
+ * factory default in web/src/ui/prefs-model.ts. The server reads one member,
+ * `remoteControl`, when it starts or resumes a claude session (D10); it never
+ * reads the others.
  */
 export interface UiBehaviour {
   /**
@@ -173,6 +178,11 @@ export interface UiBehaviour {
   confirmEnd?: boolean;
   /** Every write to a terminal ends at the bottom, even after scrolling up. Factory false. */
   followOutput?: boolean;
+  /**
+   * Nocturne D10: new and resumed Claude Code sessions start with Remote
+   * Control on, unless the user chose otherwise for that session. Factory false.
+   */
+  remoteControl?: boolean;
 }
 
 /**

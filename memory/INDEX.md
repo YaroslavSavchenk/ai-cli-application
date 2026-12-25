@@ -37,6 +37,7 @@ superseded. Conventions live in `.claude/skills/memory/SKILL.md`.
 - [[pty-host-session-survival]] — 2026-11-20 (user): D9 — a pty-host per data dir owns the PTYs so restart, update and crash keep sessions (decisions 25–27); resume-restore and tmux rejected
 - [[d7-media-viewer]] — 2026-10-21 (user): images, video, PDF open as a viewer tab; SVG also as text; src via a path-bound ticket (`GET /api/fs/media`), never the token in a URL
 - [[q18-claude-code-always-latest]] — 2026-12-22 (user): the app runs `claude install latest` itself at every start, a button later; Claude launches wait with `Start now`; "newer than tested" notice gone
+- [[d10-remote-control]] — 2026-12-25 (user): Remote Control by a Settings switch + a choice per session; the server injects the flag, history keeps only a choice against the setting
 - [[d6-claude-code-compat-guard]] — 2026-10-13 (user): "too old" notice hidden per Claude Code version, early-exit banner; Always ask → `--permission-mode manual`; amended by Q18
 - [[d1-project-prefs-and-model-pool]] — 2026-10-13: per-project Edit (name, model, permission, effort); Claude models pinned by version, newest 4 on top, the rest under Older models
 - [[c2-mascot-waits-for-background-work]] — 2026-09-26: one turn verdict for dot, pill and mascot — Working while background agents/workflows live, Waiting for you on questions
@@ -128,6 +129,7 @@ launcher, github, release, project); the link target is still the filename.
 
 - [[2026-11-24-github-sign-in]] — Sign in with GitHub built in (the app's own OAuth App id); the device-flow poll stalled on `slow_down` forever — now interval × 1.2
 - [[2026-11-24-github-repo-refresh]] — a repo created on github.com now shows up: the list is re-asked on every open and on window focus (it loaded once per page); proven live with a real test repo
+- [[2026-12-25-d10-remote-control]] — D10: Remote Control on by itself, by setting and per session; the flag is injected, never saved (review finding)
 - [[2026-12-22-q18-claude-code-always-latest]] — Q18: the updater and its one launch door; 2.1.356 verified; an idle session's status bar lost after a restart, fixed
 - [[2026-12-22-q19-q21-errors-cleanup-start]] — Q19–Q21: every error logged (`problems.log`, `launcher.log`), old versions pruned, start 2.8 → 1.9 s; Opus/Sonnet 5.6, Codex 0.179 models, vite's build lock
 - [[2026-11-24-q16-q17-wsl-crash-recovery]] — Q16 + Q17: the 12:53 WSL OOM stop; exit record + cause verdict, `/api/previous-exit`, host `relaunch`, offline panel, resume into old panes; gate 4811/4811
